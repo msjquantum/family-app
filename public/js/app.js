@@ -316,6 +316,7 @@
     const lifespan = formatLifespan(p);
     const chips = [
       lifespan,
+      p.marriage_date ? `Married ${p.marriage_date}` : "",
       p.birthplace ? p.birthplace : "",
       p.branch ? p.branch : "",
     ]
@@ -547,6 +548,7 @@
     document.getElementById("f-branch").value = person ? person.branch || "" : "";
     document.getElementById("f-birth-year").value = person ? person.birth_year || "" : "";
     document.getElementById("f-death-year").value = person ? person.death_year || "" : "";
+    document.getElementById("f-marriage-date").value = person ? person.marriage_date || "" : "";
     document.getElementById("f-is-living").checked = person ? Boolean(person.is_living) : true;
     document.getElementById("f-birthplace").value = person ? person.birthplace || "" : "";
     document.getElementById("f-bio").value = person ? person.bio || "" : "";
@@ -803,6 +805,7 @@
         branch: document.getElementById("f-branch").value.trim(),
         birth_year: document.getElementById("f-birth-year").value.trim(),
         death_year: document.getElementById("f-death-year").value.trim(),
+        marriage_date: document.getElementById("f-marriage-date").value.trim(),
         is_living: document.getElementById("f-is-living").checked ? 1 : 0,
         birthplace: document.getElementById("f-birthplace").value.trim(),
         bio: document.getElementById("f-bio").value.trim(),

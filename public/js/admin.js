@@ -218,6 +218,7 @@ window.FamilyAdmin = (() => {
           const details = [
             p.full_name ? `<strong>${escapeHtml(p.full_name)}</strong>${p.maiden_name ? ` (née ${escapeHtml(p.maiden_name)})` : ""}` : "",
             p.birth_year || p.death_year ? `Years: ${escapeHtml(p.birth_year || "?")} – ${escapeHtml(p.death_year || (p.is_living ? "Living" : "?"))}` : "",
+            p.marriage_date ? `Married: ${escapeHtml(p.marriage_date)}` : "",
             p.birthplace ? `Place: ${escapeHtml(p.birthplace)}` : "",
             p.branch ? `Branch: ${escapeHtml(p.branch)}` : "",
             relText ? `Link: <strong>${escapeHtml(relText)}</strong>` : "",

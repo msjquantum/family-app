@@ -16,6 +16,7 @@ create table if not exists public.people (
   gender text not null default '',
   birth_year text not null default '',
   death_year text not null default '',
+  marriage_date text not null default '',
   is_living integer not null default 0,
   birthplace text not null default '',
   branch text not null default '',
@@ -321,13 +322,14 @@ begin
   if v_sub.action = 'add_person' then
     insert into public.people (
       full_name, maiden_name, gender, birth_year, death_year,
-      is_living, birthplace, branch, bio, photo_url
+      marriage_date, is_living, birthplace, branch, bio, photo_url
     ) values (
       btrim(v_payload->>'full_name'),
       coalesce(btrim(v_payload->>'maiden_name'), ''),
       coalesce(btrim(v_payload->>'gender'), ''),
       coalesce(btrim(v_payload->>'birth_year'), ''),
       v_death,
+      coalesce(btrim(v_payload->>'marriage_date'), ''),
       v_is_living,
       coalesce(btrim(v_payload->>'birthplace'), ''),
       coalesce(btrim(v_payload->>'branch'), ''),
@@ -345,6 +347,7 @@ begin
       gender = coalesce(btrim(v_payload->>'gender'), gender),
       birth_year = coalesce(btrim(v_payload->>'birth_year'), birth_year),
       death_year = v_death,
+      marriage_date = coalesce(btrim(v_payload->>'marriage_date'), marriage_date),
       is_living = v_is_living,
       birthplace = coalesce(btrim(v_payload->>'birthplace'), birthplace),
       branch = coalesce(btrim(v_payload->>'branch'), branch),
@@ -414,13 +417,14 @@ begin
 
   insert into public.people (
     full_name, maiden_name, gender, birth_year, death_year,
-    is_living, birthplace, branch, bio, photo_url
+    marriage_date, is_living, birthplace, branch, bio, photo_url
   ) values (
     btrim(p_data->>'full_name'),
     coalesce(btrim(p_data->>'maiden_name'), ''),
     coalesce(btrim(p_data->>'gender'), ''),
     coalesce(btrim(p_data->>'birth_year'), ''),
     v_death,
+    coalesce(btrim(p_data->>'marriage_date'), ''),
     v_is_living,
     coalesce(btrim(p_data->>'birthplace'), ''),
     coalesce(btrim(p_data->>'branch'), ''),
@@ -455,6 +459,7 @@ begin
     gender = coalesce(btrim(p_data->>'gender'), gender),
     birth_year = coalesce(btrim(p_data->>'birth_year'), birth_year),
     death_year = v_death,
+    marriage_date = coalesce(btrim(p_data->>'marriage_date'), marriage_date),
     is_living = v_is_living,
     birthplace = coalesce(btrim(p_data->>'birthplace'), birthplace),
     branch = coalesce(btrim(p_data->>'branch'), branch),

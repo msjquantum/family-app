@@ -164,6 +164,7 @@ function updateReadableGoogleDoc_(folder, snapshot) {
     } else if (p.is_living) {
       meta.push("Status: Living");
     }
+    if (p.marriage_date) meta.push("Married: " + p.marriage_date);
     if (p.birthplace) meta.push("Birthplace: " + p.birthplace);
     if (p.branch) meta.push("Branch: " + p.branch);
     if (meta.length) body.appendParagraph(meta.join("  •  "));

@@ -59,6 +59,7 @@ class FamilyDB:
                     gender TEXT DEFAULT '',
                     birth_year TEXT DEFAULT '',
                     death_year TEXT DEFAULT '',
+                    marriage_date TEXT DEFAULT '',
                     is_living INTEGER DEFAULT 0,
                     birthplace TEXT DEFAULT '',
                     branch TEXT DEFAULT '',
@@ -100,6 +101,11 @@ class FamilyDB:
                 );
                 """
             )
+
+            # Ensure marriage_date exists on older local SQLite DBs
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(people)").fetchall()}
+            if "marriage_date" not in cols:
+                conn.execute("ALTER TABLE people ADD COLUMN marriage_date TEXT DEFAULT ''")
 
             # Seed default settings
             defaults = {
@@ -368,6 +374,7 @@ class FamilyDB:
             "gender": gender,
             "birth_year": str(data.get("birth_year", "")).strip(),
             "death_year": death_year,
+            "marriage_date": str(data.get("marriage_date", "")).strip(),
             "is_living": is_living,
             "birthplace": str(data.get("birthplace", "")).strip(),
             "branch": str(data.get("branch", "")).strip(),
@@ -438,8 +445,8 @@ class FamilyDB:
                 """
                 INSERT INTO people (
                     full_name, maiden_name, gender, birth_year, death_year,
-                    is_living, birthplace, branch, bio, photo_url, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    marriage_date, is_living, birthplace, branch, bio, photo_url, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     fields["full_name"],
@@ -447,6 +454,7 @@ class FamilyDB:
                     fields["gender"],
                     fields["birth_year"],
                     fields["death_year"],
+                    fields["marriage_date"],
                     fields["is_living"],
                     fields["birthplace"],
                     fields["branch"],
@@ -473,6 +481,7 @@ class FamilyDB:
                 "gender",
                 "birth_year",
                 "death_year",
+                "marriage_date",
                 "is_living",
                 "birthplace",
                 "branch",
@@ -487,7 +496,7 @@ class FamilyDB:
                 """
                 UPDATE people SET
                     full_name = ?, maiden_name = ?, gender = ?, birth_year = ?,
-                    death_year = ?, is_living = ?, birthplace = ?, branch = ?,
+                    death_year = ?, marriage_date = ?, is_living = ?, birthplace = ?, branch = ?,
                     bio = ?, photo_url = ?, updated_at = ?
                 WHERE id = ?
                 """,
@@ -497,6 +506,7 @@ class FamilyDB:
                     fields["gender"],
                     fields["birth_year"],
                     fields["death_year"],
+                    fields["marriage_date"],
                     fields["is_living"],
                     fields["birthplace"],
                     fields["branch"],
@@ -639,8 +649,8 @@ class FamilyDB:
                     """
                     INSERT INTO people (
                         full_name, maiden_name, gender, birth_year, death_year,
-                        is_living, birthplace, branch, bio, photo_url, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        marriage_date, is_living, birthplace, branch, bio, photo_url, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         fields["full_name"],
@@ -648,6 +658,7 @@ class FamilyDB:
                         fields["gender"],
                         fields["birth_year"],
                         fields["death_year"],
+                        fields["marriage_date"],
                         fields["is_living"],
                         fields["birthplace"],
                         fields["branch"],
@@ -676,6 +687,7 @@ class FamilyDB:
                     "gender",
                     "birth_year",
                     "death_year",
+                    "marriage_date",
                     "is_living",
                     "birthplace",
                     "branch",
@@ -693,7 +705,7 @@ class FamilyDB:
                     """
                     UPDATE people SET
                         full_name = ?, maiden_name = ?, gender = ?, birth_year = ?,
-                        death_year = ?, is_living = ?, birthplace = ?, branch = ?,
+                        death_year = ?, marriage_date = ?, is_living = ?, birthplace = ?, branch = ?,
                         bio = ?, photo_url = ?, updated_at = ?
                     WHERE id = ?
                     """,
@@ -703,6 +715,7 @@ class FamilyDB:
                         fields["gender"],
                         fields["birth_year"],
                         fields["death_year"],
+                        fields["marriage_date"],
                         fields["is_living"],
                         fields["birthplace"],
                         fields["branch"],
