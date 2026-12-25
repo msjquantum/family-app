@@ -1,7 +1,8 @@
 /**
- * Dual-mode API client:
- * - Uses Supabase REST/RPC/Storage when window.FAMILY_CONFIG.supabaseUrl is set (GitHub Pages).
- * - Falls back to the local Python server (/api/*) when running locally.
+ * Tri-mode API client:
+ * 1. Google Sheets + Google Drive (Apps Script Web App) when `googleScriptUrl` is set.
+ * 2. Supabase REST/RPC/Storage when `supabaseUrl` + `supabaseAnonKey` are set.
+ * 3. Local Python server (/api/*) when running locally.
  */
 window.FamilyAPI = (() => {
   const TOKEN_STORAGE_KEY = "family_archive_token";
@@ -10,9 +11,19 @@ window.FamilyAPI = (() => {
     return window.FAMILY_CONFIG || {};
   }
 
+  function isGoogleMode() {
+    const c = cfg();
+    return Boolean(c.googleScriptUrl && c.googleScriptUrl.trim());
+  }
+
   function isSupabaseMode() {
+    if (isGoogleMode()) return false;
     const c = cfg();
     return Boolean(c.supabaseUrl && c.supabaseUrl.trim() && c.supabaseAnonKey && c.supabaseAnonKey.trim());
+  }
+
+  function gsUrl() {
+    return cfg().googleScriptUrl.trim();
   }
 
   function sbBase() {
@@ -41,6 +52,24 @@ window.FamilyAPI = (() => {
     } else {
       localStorage.removeItem(TOKEN_STORAGE_KEY);
     }
+  }
+
+  /**
+   * Call Google Apps Script Web App using CORS-simple POST (`text/plain`)
+   * so GitHub Pages never triggers an OPTIONS preflight.
+   */
+  async function gsPost(action, params = {}) {
+    const payload = Object.assign({ action, token: getToken() }, params);
+    const resp = await fetch(gsUrl(), {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify(payload),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || (data && data.error)) {
+      throw new Error((data && data.error) || `Request failed (${resp.status})`);
+    }
+    return data;
   }
 
   async function localRequest(path, options = {}) {
@@ -129,7 +158,6 @@ window.FamilyAPI = (() => {
             ctx.drawImage(img, 0, 0, width, height);
             dataUrl = canvas.toDataURL("image/jpeg", quality);
 
-            // Estimate decoded byte size from base64 payload
             const b64Len = dataUrl.length - (dataUrl.indexOf(",") + 1);
             const approxBytes = Math.ceil((b64Len * 3) / 4);
             if (approxBytes <= maxBytes) {
@@ -148,12 +176,19 @@ window.FamilyAPI = (() => {
   }
 
   return {
+    isGoogleMode,
     isSupabaseMode,
     getToken,
     setToken,
     compressImageFile,
 
     async getTree() {
+      if (isGoogleMode()) {
+        const resp = await fetch(`${gsUrl()}?action=get_tree`);
+        const data = await resp.json();
+        if (!resp.ok || data.error) throw new Error(data.error || "Failed to load tree");
+        return data;
+      }
       if (!isSupabaseMode()) return localRequest("/api/tree");
       const [settingsRows, people, relationships] = await Promise.all([
         sbSelect("settings", "select=key,value"),
@@ -166,6 +201,10 @@ window.FamilyAPI = (() => {
     },
 
     async getSession() {
+      if (isGoogleMode()) {
+        if (!getToken()) return { authenticated: false, role: "viewer", label: "Guest" };
+        return gsPost("get_session");
+      }
       if (!isSupabaseMode()) return localRequest("/api/session");
       const tok = getToken();
       if (!tok) return { authenticated: false, role: "viewer", label: "Guest" };
@@ -173,6 +212,9 @@ window.FamilyAPI = (() => {
     },
 
     async verifyToken(token) {
+      if (isGoogleMode()) {
+        return gsPost("verify_token", { token });
+      }
       if (!isSupabaseMode()) {
         return localRequest("/api/auth/verify", {
           method: "POST",
@@ -187,6 +229,9 @@ window.FamilyAPI = (() => {
     },
 
     async uploadPhoto(imageDataUrl) {
+      if (isGoogleMode()) {
+        return gsPost("upload_photo", { image_data: imageDataUrl });
+      }
       if (!isSupabaseMode()) {
         return localRequest("/api/upload", {
           method: "POST",
@@ -220,6 +265,7 @@ window.FamilyAPI = (() => {
     },
 
     async listSubmissions(status = "") {
+      if (isGoogleMode()) return gsPost("list_submissions", { status });
       if (!isSupabaseMode()) {
         return localRequest(`/api/submissions${status ? `?status=${encodeURIComponent(status)}` : ""}`);
       }
@@ -227,6 +273,13 @@ window.FamilyAPI = (() => {
     },
 
     async createSubmission(body) {
+      if (isGoogleMode()) {
+        return gsPost("create_submission", {
+          sub_action: body.action || "add_person",
+          payload: body.payload || {},
+          target_person_id: body.target_person_id || null,
+        });
+      }
       if (!isSupabaseMode()) {
         return localRequest("/api/submissions", {
           method: "POST",
@@ -242,6 +295,13 @@ window.FamilyAPI = (() => {
     },
 
     async approveSubmission(id, body = {}) {
+      if (isGoogleMode()) {
+        return gsPost("approve_submission", {
+          submission_id: id,
+          override_payload: body.payload || null,
+          admin_note: body.admin_note || "",
+        });
+      }
       if (!isSupabaseMode()) {
         return localRequest(`/api/admin/submissions/${id}/approve`, {
           method: "POST",
@@ -257,6 +317,9 @@ window.FamilyAPI = (() => {
     },
 
     async rejectSubmission(id, adminNote = "") {
+      if (isGoogleMode()) {
+        return gsPost("reject_submission", { submission_id: id, admin_note: adminNote || "" });
+      }
       if (!isSupabaseMode()) {
         return localRequest(`/api/admin/submissions/${id}/reject`, {
           method: "POST",
@@ -271,6 +334,7 @@ window.FamilyAPI = (() => {
     },
 
     async createPerson(body) {
+      if (isGoogleMode()) return gsPost("admin_create_person", { data: body });
       if (!isSupabaseMode()) {
         return localRequest("/api/admin/people", {
           method: "POST",
@@ -281,6 +345,7 @@ window.FamilyAPI = (() => {
     },
 
     async updatePerson(id, body) {
+      if (isGoogleMode()) return gsPost("admin_update_person", { person_id: id, data: body });
       if (!isSupabaseMode()) {
         return localRequest(`/api/admin/people/${id}`, {
           method: "PUT",
@@ -295,6 +360,7 @@ window.FamilyAPI = (() => {
     },
 
     async deletePerson(id) {
+      if (isGoogleMode()) return gsPost("admin_delete_person", { person_id: id });
       if (!isSupabaseMode()) {
         return localRequest(`/api/admin/people/${id}`, { method: "DELETE" });
       }
@@ -302,6 +368,7 @@ window.FamilyAPI = (() => {
     },
 
     async deleteRelationship(id) {
+      if (isGoogleMode()) return gsPost("admin_delete_relationship", { rel_id: id });
       if (!isSupabaseMode()) {
         return localRequest(`/api/admin/relationships/${id}`, { method: "DELETE" });
       }
@@ -309,11 +376,19 @@ window.FamilyAPI = (() => {
     },
 
     async listTokens() {
+      if (isGoogleMode()) return gsPost("admin_list_tokens");
       if (!isSupabaseMode()) return localRequest("/api/admin/tokens");
       return sbRpc("admin_list_tokens", { p_token: getToken() });
     },
 
     async createToken(body) {
+      if (isGoogleMode()) {
+        return gsPost("admin_create_token", {
+          label: body.label || "",
+          role: body.role || "contributor",
+          custom_code: body.token_code || "",
+        });
+      }
       if (!isSupabaseMode()) {
         return localRequest("/api/admin/tokens", {
           method: "POST",
@@ -329,6 +404,14 @@ window.FamilyAPI = (() => {
     },
 
     async updateToken(id, body) {
+      if (isGoogleMode()) {
+        return gsPost("admin_update_token", {
+          token_id: id,
+          is_active: typeof body.is_active === "boolean" ? body.is_active : null,
+          label: body.label || null,
+          role: body.role || null,
+        });
+      }
       if (!isSupabaseMode()) {
         return localRequest(`/api/admin/tokens/${id}`, {
           method: "PATCH",
@@ -345,6 +428,12 @@ window.FamilyAPI = (() => {
     },
 
     async updateSettings(body) {
+      if (isGoogleMode()) {
+        return gsPost("admin_update_settings", {
+          site_title: body.site_title || "Our Family Archive",
+          site_subtitle: body.site_subtitle || "",
+        });
+      }
       if (!isSupabaseMode()) {
         return localRequest("/api/admin/settings", {
           method: "PUT",
@@ -359,6 +448,7 @@ window.FamilyAPI = (() => {
     },
 
     async resetTree() {
+      if (isGoogleMode()) return gsPost("admin_reset_tree");
       if (!isSupabaseMode()) {
         return localRequest("/api/admin/reset", { method: "POST", body: "{}" });
       }
@@ -366,18 +456,23 @@ window.FamilyAPI = (() => {
     },
 
     async recordVisit(visitorId, deviceType) {
+      if (isGoogleMode()) {
+        try {
+          await gsPost("record_visit", { visitor_id: visitorId, device_type: deviceType });
+        } catch {}
+        return;
+      }
       if (!isSupabaseMode()) return;
       try {
         await sbRpc("record_visit", {
           p_visitor_id: visitorId,
           p_device_type: deviceType,
         });
-      } catch {
-        // Never disrupt user experience if analytics ping fails
-      }
+      } catch {}
     },
 
     async getVisitorStats() {
+      if (isGoogleMode()) return gsPost("admin_get_visitor_stats");
       if (!isSupabaseMode()) {
         return {
           unique_all_time: 0,
