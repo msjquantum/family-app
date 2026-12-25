@@ -12,9 +12,9 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- Top Header -->
+    <!-- Slim Top Header -->
     <header class="topbar">
-      <div class="brand">
+      <div class="brand" id="brand-home-btn" style="cursor:pointer;" title="Return to Family Tree">
         <img src="./icons/icon.svg" alt="" class="brand-logo" />
         <div class="brand-text">
           <h1 id="site-title">Our Family Archive</h1>
@@ -23,6 +23,46 @@
       </div>
 
       <div class="topbar-actions">
+        <button id="install-pwa-btn" class="btn btn-ghost btn-sm hidden" title="Install on your phone">
+          Install App
+        </button>
+
+        <button id="tab-admin" class="btn btn-outline btn-sm hidden" data-view="admin">
+          Admin <span id="pending-badge" class="pill pill-alert hidden">0</span>
+        </button>
+
+        <div id="session-pill" class="session-indicator hidden">
+          <span id="session-role-badge" class="role-badge"></span>
+          <span id="session-label" class="session-name"></span>
+          <button id="logout-btn" class="link-btn" title="Sign out">Sign out</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="main-content">
+      <!-- Persistent Left Floating Square Icon Dock -->
+      <div class="tree-controls" id="left-dock">
+        <button id="search-toggle-btn" class="icon-btn" title="Search family members" aria-label="Search family members">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        </button>
+        <button id="directory-toggle-btn" class="icon-btn" title="Directory (list view)" aria-label="Toggle Directory">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+        </button>
+        <button id="auth-btn" class="icon-btn" title="Enter Access Token" aria-label="Enter Access Token">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>
+        </button>
+        <button id="side-toggle-btn" class="icon-btn side-toggle-btn tree-only-ctrl" title="Switch between Father's Side and Mother's Side" aria-label="Switch between Father's Side and Mother's Side">
+          <span class="side-toggle-icon">⇄</span><span class="side-toggle-label"></span>
+        </button>
+        <button id="zoom-in-btn" class="icon-btn desktop-only-ctrl tree-only-ctrl" title="Zoom in">+</button>
+        <button id="zoom-out-btn" class="icon-btn desktop-only-ctrl tree-only-ctrl" title="Zoom out">−</button>
+        <button id="zoom-fit-btn" class="icon-btn tree-only-ctrl" title="Fit entire tree">⊡</button>
+        <button id="legend-toggle-btn" class="icon-btn tree-only-ctrl" title="Show connection legend" style="font-size:0.88rem;">?</button>
+      </div>
+
+      <!-- Floating Search Bar (opened by left Search button) -->
+      <div id="search-popover" class="search-popover hidden">
         <div class="search-wrap">
           <input
             type="search"
@@ -30,40 +70,11 @@
             placeholder="Search family member, place, branch…"
             autocomplete="off"
           />
-          <div id="search-results" class="search-dropdown hidden"></div>
+          <button type="button" id="close-search-btn" class="search-close-btn" aria-label="Close search">×</button>
         </div>
-
-        <button id="install-pwa-btn" class="btn btn-ghost hidden" title="Install on your phone">
-          Install App
-        </button>
-
-        <button id="auth-btn" class="btn btn-outline">
-          Enter Access Token
-        </button>
+        <div id="search-results" class="search-dropdown hidden"></div>
       </div>
-    </header>
 
-    <!-- Navigation Tabs -->
-    <nav class="nav-bar">
-      <div class="nav-tabs">
-        <button class="nav-tab active" data-view="tree">Family Tree</button>
-        <button class="nav-tab" data-view="directory">Directory <span id="member-count" class="pill">0</span></button>
-        <button class="nav-tab hidden" id="tab-contribute" data-view="contribute">
-          Suggest Addition
-        </button>
-        <button class="nav-tab hidden" id="tab-admin" data-view="admin">
-          Admin <span id="pending-badge" class="pill pill-alert hidden">0</span>
-        </button>
-      </div>
-      <div id="session-pill" class="session-indicator hidden">
-        <span id="session-role-badge" class="role-badge"></span>
-        <span id="session-label"></span>
-        <button id="logout-btn" class="link-btn" title="Sign out">Sign out</button>
-      </div>
-    </nav>
-
-    <!-- Main Workspace -->
-    <main class="main-content">
       <!-- 1. Interactive Tree View -->
       <section id="view-tree" class="view-panel active">
         <div id="tree-viewport" class="tree-viewport">
@@ -74,19 +85,7 @@
 
           <div id="tree-empty" class="empty-state hidden">
             <h3>Your family tree is ready to grow</h3>
-            <p>Sign in with your Admin or Contributor token to add the first family member.</p>
-          </div>
-
-          <!-- Floating Tree Controls -->
-          <div class="tree-controls">
-            <button id="side-toggle-btn" class="icon-btn side-toggle-btn" title="Switch between Father's Side and Mother's Side" aria-label="Switch between Father's Side and Mother's Side">
-              <span class="side-toggle-icon">⇄</span><span class="side-toggle-label"></span>
-            </button>
-            <button id="zoom-in-btn" class="icon-btn desktop-only-ctrl" title="Zoom in">+</button>
-            <button id="zoom-out-btn" class="icon-btn desktop-only-ctrl" title="Zoom out">−</button>
-            <button id="zoom-fit-btn" class="icon-btn" title="Fit entire tree">⊡</button>
-            <button id="expand-all-btn" class="icon-btn" title="Expand all branches" style="font-size:0.85rem;">⤢</button>
-            <button id="legend-toggle-btn" class="icon-btn" title="Show connection legend" style="font-size:0.88rem;">?</button>
+            <p>Tap the key button on the left to sign in and add the first family member.</p>
           </div>
 
           <!-- Active Lineage Filter Banner -->
@@ -120,7 +119,7 @@
         <div class="panel-container">
           <div class="directory-header">
             <div>
-              <h2>Family Directory</h2>
+              <h2>Family Directory <span id="member-count" class="pill">0</span></h2>
               <p class="muted">Browse every recorded member across all generations.</p>
             </div>
             <div class="directory-filters">

@@ -76,12 +76,25 @@
   }
 
   function switchView(viewName) {
-    document.querySelectorAll(".nav-tab").forEach((tab) => {
-      tab.classList.toggle("active", tab.dataset.view === viewName);
-    });
     document.querySelectorAll(".view-panel").forEach((panel) => {
       panel.classList.toggle("active", panel.id === `view-${viewName}`);
     });
+    const dirBtn = document.getElementById("directory-toggle-btn");
+    if (dirBtn) {
+      const isDir = viewName === "directory";
+      dirBtn.classList.toggle("active-dock", isDir);
+      dirBtn.title = isDir ? "Back to Family Tree" : "Directory (list view)";
+    }
+    const adminBtn = document.getElementById("tab-admin");
+    if (adminBtn) {
+      adminBtn.classList.toggle("btn-primary", viewName === "admin");
+      adminBtn.classList.toggle("btn-outline", viewName !== "admin");
+    }
+    // Show tree-specific dock controls only on the Family Tree view
+    document.querySelectorAll(".tree-only-ctrl").forEach((el) => {
+      el.classList.toggle("hidden", viewName !== "tree");
+    });
+
     if (viewName === "tree") {
       requestAnimationFrame(() => window.FamilyTreeView.fitToView());
     } else if (viewName === "contribute") {
@@ -131,7 +144,6 @@
     const sessionPill = document.getElementById("session-pill");
     const roleBadge = document.getElementById("session-role-badge");
     const sessionLabel = document.getElementById("session-label");
-    const tabContrib = document.getElementById("tab-contribute");
     const tabAdmin = document.getElementById("tab-admin");
     const fab = document.getElementById("fab-add-btn");
 
@@ -143,7 +155,6 @@
       roleBadge.textContent = roleNames[state.session.role] || state.session.role;
       roleBadge.className = `role-badge ${state.session.role}`;
       sessionLabel.textContent = state.session.label;
-      tabContrib.classList.remove("hidden");
       fab.classList.remove("hidden");
 
       if (state.session.role === "admin") {
@@ -153,16 +164,13 @@
       }
 
       if (canDirectEdit()) {
-        tabContrib.textContent = "Add / Edit Member";
         fab.textContent = "+ Add Member";
       } else {
-        tabContrib.textContent = "Suggest Addition";
         fab.textContent = "+ Suggest Member";
       }
     } else {
       authBtn.classList.remove("hidden");
       sessionPill.classList.add("hidden");
-      tabContrib.classList.add("hidden");
       tabAdmin.classList.add("hidden");
       fab.classList.add("hidden");
     }
@@ -462,7 +470,8 @@
     state.relationships = data.relationships || [];
     applySettings(data.settings);
 
-    document.getElementById("member-count").textContent = String(state.people.length);
+    const memberCountEl = document.getElementById("member-count");
+    if (memberCountEl) memberCountEl.textContent = String(state.people.length);
     const subset = getVisibleTreeSubset();
     window.FamilyTreeView.render(subset.people, subset.relationships);
     updateLineageBanner(subset.people.length, subset.anchorName);
@@ -556,8 +565,31 @@
   }
 
   function setupSearch() {
+    const popover = document.getElementById("search-popover");
+    const toggleBtn = document.getElementById("search-toggle-btn");
+    const closeBtn = document.getElementById("close-search-btn");
     const input = document.getElementById("search-input");
     const dropdown = document.getElementById("search-results");
+
+    function closeSearch() {
+      popover.classList.add("hidden");
+      dropdown.classList.add("hidden");
+      toggleBtn.classList.remove("active-dock");
+    }
+
+    toggleBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = popover.classList.contains("hidden");
+      if (willOpen) {
+        popover.classList.remove("hidden");
+        toggleBtn.classList.add("active-dock");
+        input.focus();
+      } else {
+        closeSearch();
+      }
+    });
+
+    closeBtn.addEventListener("click", closeSearch);
 
     input.addEventListener("input", () => {
       const q = input.value.trim().toLowerCase();
@@ -590,8 +622,8 @@
         dropdown.querySelectorAll(".search-item[data-person-id]").forEach((el) => {
           el.addEventListener("click", () => {
             const id = Number(el.dataset.personId);
-            dropdown.classList.add("hidden");
             input.value = "";
+            closeSearch();
             switchView("tree");
             window.FamilyTreeView.focusPerson(id);
             openProfile(id);
@@ -602,8 +634,8 @@
     });
 
     document.addEventListener("click", (e) => {
-      if (!e.target.closest(".search-wrap")) {
-        dropdown.classList.add("hidden");
+      if (!e.target.closest("#search-popover") && !e.target.closest("#search-toggle-btn")) {
+        closeSearch();
       }
     });
   }
@@ -1015,23 +1047,24 @@
   // Event Wiring & Bootstrap
   // ------------------------------------------------------------------
   function bindEvents() {
-    // Nav tabs
-    document.querySelectorAll(".nav-tab").forEach((tab) => {
-      tab.addEventListener("click", () => {
-        const view = tab.dataset.view;
-        if (view === "contribute") {
-          const alreadyOnForm = document.getElementById("view-contribute").classList.contains("active");
-          if (alreadyOnForm && state.editingPersonId) {
-            return;
-          }
-          openMemberForm({
-            mode: canDirectEdit() ? "admin-add" : "suggest-add",
-          });
-        } else {
-          state.editingPersonId = null;
-          switchView(view);
-        }
-      });
+    // Brand click -> return to Family Tree
+    document.getElementById("brand-home-btn").addEventListener("click", () => {
+      state.editingPersonId = null;
+      switchView("tree");
+    });
+
+    // Directory toggle button on left dock
+    document.getElementById("directory-toggle-btn").addEventListener("click", () => {
+      const isDir = document.getElementById("view-directory").classList.contains("active");
+      state.editingPersonId = null;
+      switchView(isDir ? "tree" : "directory");
+    });
+
+    // Admin button in top header
+    document.getElementById("tab-admin").addEventListener("click", () => {
+      const isAdmin = document.getElementById("view-admin").classList.contains("active");
+      state.editingPersonId = null;
+      switchView(isAdmin ? "tree" : "admin");
     });
 
     // FAB
