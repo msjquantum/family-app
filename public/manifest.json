@@ -1,0 +1,19 @@
+{
+  "name": "Our Family Archive",
+  "short_name": "Family Tree",
+  "description": "Collaborative extended family tree, lineage, and photo archive",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#FAF7F2",
+  "theme_color": "#2E5E4E",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

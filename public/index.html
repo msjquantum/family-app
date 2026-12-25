@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#2E5E4E" />
+  <meta name="description" content="Collaborative extended family tree and heritage archive" />
+  <title>Our Family Archive</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <img src="./icons/icon.svg" alt="" class="brand-logo" />
+        <div class="brand-text">
+          <h1 id="site-title">Our Family Archive</h1>
+          <p id="site-subtitle">A living chronicle of our family lineage &amp; stories</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="search-wrap">
+          <input
+            type="search"
+            id="search-input"
+            placeholder="Search family member, place, branch…"
+            autocomplete="off"
+          />
+          <div id="search-results" class="search-dropdown hidden"></div>
+        </div>
+
+        <button id="install-pwa-btn" class="btn btn-ghost hidden" title="Install on your phone">
+          Install App
+        </button>
+
+        <button id="auth-btn" class="btn btn-outline">
+          Enter Access Token
+        </button>
+      </div>
+    </header>
+
+    <!-- Navigation Tabs -->
+    <nav class="nav-bar">
+      <div class="nav-tabs">
+        <button class="nav-tab active" data-view="tree">Family Tree</button>
+        <button class="nav-tab" data-view="directory">Directory <span id="member-count" class="pill">0</span></button>
+        <button class="nav-tab hidden" id="tab-contribute" data-view="contribute">
+          Suggest Addition
+        </button>
+        <button class="nav-tab hidden" id="tab-admin" data-view="admin">
+          Admin <span id="pending-badge" class="pill pill-alert hidden">0</span>
+        </button>
+      </div>
+      <div id="session-pill" class="session-indicator hidden">
+        <span id="session-role-badge" class="role-badge"></span>
+        <span id="session-label"></span>
+        <button id="logout-btn" class="link-btn" title="Sign out">Sign out</button>
+      </div>
+    </nav>
+
+    <!-- Main Workspace -->
+    <main class="main-content">
+      <!-- 1. Interactive Tree View -->
+      <section id="view-tree" class="view-panel active">
+        <div id="tree-viewport" class="tree-viewport">
+          <div id="tree-stage" class="tree-stage">
+            <svg id="tree-links" class="tree-links"></svg>
+            <div id="tree-nodes" class="tree-nodes"></div>
+          </div>
+
+          <div id="tree-empty" class="empty-state hidden">
+            <h3>Your family tree is ready to grow</h3>
+            <p>Sign in with your Admin or Contributor token to add the first family member.</p>
+          </div>
+
+          <!-- Floating Tree Controls -->
+          <div class="tree-controls">
+            <button id="zoom-in-btn" class="icon-btn" title="Zoom in">+</button>
+            <button id="zoom-out-btn" class="icon-btn" title="Zoom out">−</button>
+            <button id="zoom-fit-btn" class="icon-btn" title="Fit entire tree">⊡</button>
+          </div>
+
+          <!-- Floating Quick Add for Signed-in Users -->
+          <button id="fab-add-btn" class="fab hidden" title="Add or suggest a family member">
+            + Add Member
+          </button>
+        </div>
+      </section>
+
+      <!-- 2. Directory List View -->
+      <section id="view-directory" class="view-panel">
+        <div class="panel-container">
+          <div class="directory-header">
+            <div>
+              <h2>Family Directory</h2>
+              <p class="muted">Browse every recorded member across all generations.</p>
+            </div>
+            <div class="directory-filters">
+              <select id="branch-filter">
+                <option value="">All Branches</option>
+              </select>
+            </div>
+          </div>
+          <div id="directory-grid" class="directory-grid"></div>
+        </div>
+      </section>
+
+      <!-- 3. Contributor Submission View -->
+      <section id="view-contribute" class="view-panel">
+        <div class="panel-container narrow">
+          <div class="card">
+            <div class="card-header">
+              <h2 id="contrib-form-title">Suggest a New Family Member</h2>
+              <p class="muted" id="contrib-form-subtitle">
+                Your submission will be reviewed by the family admin before appearing in the live tree.
+              </p>
+            </div>
+
+            <form id="member-form" class="form-grid">
+              <input type="hidden" id="form-mode" value="add" />
+              <input type="hidden" id="form-target-id" value="" />
+              <input type="hidden" id="form-photo-url" value="" />
+
+              <div class="form-row full photo-uploader">
+                <div class="photo-preview" id="form-photo-preview">
+                  <span>No photo</span>
+                </div>
+                <div class="photo-controls">
+                  <label class="btn btn-outline btn-sm" for="form-photo-file">Choose Photo</label>
+                  <input type="file" id="form-photo-file" accept="image/*" class="hidden" />
+                  <p class="hint">Photos are automatically resized for fast mobile upload.</p>
+                </div>
+              </div>
+
+              <div class="form-row">
+                <label for="f-full-name">Full Name *</label>
+                <input type="text" id="f-full-name" required placeholder="e.g. Kavita Sharma" />
+              </div>
+
+              <div class="form-row">
+                <label for="f-maiden-name">Maiden / Birth Surname</label>
+                <input type="text" id="f-maiden-name" placeholder="Optional" />
+              </div>
+
+              <div class="form-row">
+                <label for="f-gender">Gender</label>
+                <select id="f-gender">
+                  <option value="">Not specified</option>
+                  <option value="female">Female</option>
+                  <option value="male">Male</option>
+                  <option value="other">Other</option>
+                </select>
+              </div>
+
+              <div class="form-row">
+                <label for="f-branch">Family Branch / Clan</label>
+                <input type="text" id="f-branch" placeholder="e.g. Maternal Branch, Village Elder" />
+              </div>
+
+              <div class="form-row">
+                <label for="f-birth-year">Birth Year (or Date)</label>
+                <input type="text" id="f-birth-year" placeholder="e.g. 1954 or c. 1930" />
+              </div>
+
+              <div class="form-row">
+                <label for="f-death-year">Death Year (leave blank if living)</label>
+                <input type="text" id="f-death-year" placeholder="e.g. 2018" />
+              </div>
+
+              <div class="form-row full">
+                <label class="checkbox-label">
+                  <input type="checkbox" id="f-is-living" checked />
+                  Currently living
+                </label>
+              </div>
+
+              <div class="form-row full">
+                <label for="f-birthplace">Birthplace / Ancestral Village</label>
+                <input type="text" id="f-birthplace" placeholder="e.g. Jaipur, Rajasthan" />
+              </div>
+
+              <!-- Relationship Linking (only when adding a new person) -->
+              <div id="relationship-link-section" class="form-row full link-box">
+                <h4>How are they connected to the tree?</h4>
+                <div class="link-grid">
+                  <select id="f-rel-type">
+                    <option value="">Standalone / Link later</option>
+                    <option value="child_of">Child of…</option>
+                    <option value="spouse_of">Spouse / Partner of…</option>
+                    <option value="parent_of">Parent of…</option>
+                  </select>
+                  <select id="f-rel-person" disabled>
+                    <option value="">Select existing relative…</option>
+                  </select>
+                </div>
+                <div id="second-parent-wrap" class="hidden" style="margin-top: 8px;">
+                  <label for="f-second-parent" class="small-label">Second Parent (optional)</label>
+                  <select id="f-second-parent">
+                    <option value="">None / Unknown</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="form-row full">
+                <label for="f-bio">Biography, Stories &amp; Notes</label>
+                <textarea id="f-bio" rows="3" placeholder="Share memories, occupation, or family stories…"></textarea>
+              </div>
+
+              <div class="form-actions full">
+                <button type="button" id="form-cancel-btn" class="btn btn-ghost">Cancel</button>
+                <button type="submit" id="form-submit-btn" class="btn btn-primary">
+                  Submit for Approval
+                </button>
+              </div>
+            </form>
+          </div>
+
+          <!-- Contributor's Own Submission History -->
+          <div class="card" style="margin-top: 20px;">
+            <div class="card-header">
+              <h3>My Submissions</h3>
+              <p class="muted">Track what you've submitted and whether it's been published.</p>
+            </div>
+            <div id="my-submissions-list" class="submissions-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Admin Dashboard View -->
+      <section id="view-admin" class="view-panel">
+        <div class="panel-container">
+          <div class="admin-subtabs">
+            <button class="subtab active" data-admin-tab="queue">Approval Queue</button>
+            <button class="subtab" data-admin-tab="tokens">Access Tokens</button>
+            <button class="subtab" data-admin-tab="settings">Site &amp; Backups</button>
+          </div>
+
+          <!-- Admin: Approval Queue -->
+          <div id="admin-tab-queue" class="admin-section active">
+            <div class="section-bar">
+              <h2>Pending &amp; Reviewed Submissions</h2>
+              <button id="admin-direct-add-btn" class="btn btn-primary btn-sm">
+                + Add Member Directly
+              </button>
+            </div>
+            <div id="admin-submissions-list" class="submissions-list"></div>
+          </div>
+
+          <!-- Admin: Access Tokens -->
+          <div id="admin-tab-tokens" class="admin-section">
+            <div class="card">
+              <h3>Create Contributor Invite Token</h3>
+              <p class="muted">Generate a personal code or WhatsApp-ready link for a family member. No account signup required.</p>
+              <form id="create-token-form" class="inline-form">
+                <input type="text" id="t-label" required placeholder="Who is this for? (e.g. Aunt Meera)" />
+                <input type="text" id="t-custom-code" placeholder="Custom code (optional)" />
+                <select id="t-role">
+                  <option value="contributor">Contributor (needs approval)</option>
+                  <option value="admin">Admin (full control)</option>
+                </select>
+                <button type="submit" class="btn btn-primary">Create Token</button>
+              </form>
+            </div>
+            <div id="admin-tokens-list" class="tokens-list" style="margin-top: 16px;"></div>
+          </div>
+
+          <!-- Admin: Site Settings & Export -->
+          <div id="admin-tab-settings" class="admin-section">
+            <div class="settings-grid">
+              <div class="card">
+                <h3>Archive Title &amp; Subtitle</h3>
+                <form id="settings-form" class="form-stack">
+                  <label>
+                    Site Title
+                    <input type="text" id="s-title" required />
+                  </label>
+                  <label>
+                    Subtitle
+                    <input type="text" id="s-subtitle" />
+                  </label>
+                  <button type="submit" class="btn btn-primary">Save Settings</button>
+                </form>
+              </div>
+
+              <div class="card">
+                <h3>Export &amp; Backup</h3>
+                <p class="muted">Download your family archive anytime in JSON or standard GEDCOM format.</p>
+                <div class="button-stack">
+                  <button id="export-json-btn" class="btn btn-outline">Download JSON Backup</button>
+                  <button id="export-gedcom-btn" class="btn btn-outline">Download GEDCOM (.ged)</button>
+                </div>
+                <hr class="divider" />
+                <h4 class="danger-text">Start Fresh</h4>
+                <p class="muted">Remove all sample people and submissions to begin entering your own family (keeps your tokens &amp; site title).</p>
+                <button id="reset-tree-btn" class="btn btn-danger btn-sm">Clear All Tree Data</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Profile Drawer / Modal -->
+  <div id="profile-modal" class="modal-backdrop hidden">
+    <div class="modal-drawer">
+      <button id="close-profile-btn" class="modal-close" aria-label="Close">×</button>
+      <div id="profile-content"></div>
+    </div>
+  </div>
+
+  <!-- Token Login Modal -->
+  <div id="auth-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <button id="close-auth-btn" class="modal-close" aria-label="Close">×</button>
+      <h2>Enter Access Token</h2>
+      <p class="muted">
+        No account needed. Enter the code shared by your family admin to suggest additions or manage the archive.
+      </p>
+      <form id="auth-form" class="form-stack">
+        <input
+          type="text"
+          id="auth-token-input"
+          placeholder="e.g. FAMILY-EDIT-2026"
+          autocomplete="off"
+          required
+        />
+        <p id="auth-error" class="error-text hidden"></p>
+        <button type="submit" class="btn btn-primary">Unlock Access</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="./js/config.js"></script>
+  <script src="./js/api.js"></script>
+  <script src="./js/tree.js"></script>
+  <script src="./js/admin.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>

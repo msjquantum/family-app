@@ -1,0 +1,6 @@
+# Local SQLite database & uploaded photos (never commit personal data to a public repo)
+data/
+uploads/
+__pycache__/
+*.pyc
+.DS_Store

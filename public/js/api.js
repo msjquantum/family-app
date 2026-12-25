@@ -1,0 +1,340 @@
+/**
+ * Dual-mode API client:
+ * - Uses Supabase REST/RPC/Storage when window.FAMILY_CONFIG.supabaseUrl is set (GitHub Pages).
+ * - Falls back to the local Python server (/api/*) when running locally.
+ */
+window.FamilyAPI = (() => {
+  const TOKEN_STORAGE_KEY = "family_archive_token";
+
+  function cfg() {
+    return window.FAMILY_CONFIG || {};
+  }
+
+  function isSupabaseMode() {
+    const c = cfg();
+    return Boolean(c.supabaseUrl && c.supabaseUrl.trim() && c.supabaseAnonKey && c.supabaseAnonKey.trim());
+  }
+
+  function sbBase() {
+    return cfg().supabaseUrl.trim().replace(/\/+$/, "");
+  }
+
+  function sbHeaders(extra = {}) {
+    const key = cfg().supabaseAnonKey.trim();
+    return Object.assign(
+      {
+        apikey: key,
+        Authorization: `Bearer ${key}`,
+        "Content-Type": "application/json",
+      },
+      extra
+    );
+  }
+
+  function getToken() {
+    return localStorage.getItem(TOKEN_STORAGE_KEY) || "";
+  }
+
+  function setToken(code) {
+    if (code) {
+      localStorage.setItem(TOKEN_STORAGE_KEY, code.trim());
+    } else {
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+  }
+
+  async function localRequest(path, options = {}) {
+    const headers = Object.assign(
+      { "Content-Type": "application/json" },
+      options.headers || {}
+    );
+    const tok = getToken();
+    if (tok) {
+      headers["X-Access-Token"] = tok;
+    }
+    const resp = await fetch(path, { ...options, headers });
+    const isJson = (resp.headers.get("Content-Type") || "").includes("application/json");
+    const data = isJson ? await resp.json() : await resp.text();
+    if (!resp.ok) {
+      throw new Error((data && data.error) || `Request failed (${resp.status})`);
+    }
+    return data;
+  }
+
+  async function sbRpc(fnName, params = {}) {
+    const resp = await fetch(`${sbBase()}/rest/v1/rpc/${fnName}`, {
+      method: "POST",
+      headers: sbHeaders(),
+      body: JSON.stringify(params),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(data.message || data.error_description || data.error || `Request failed (${resp.status})`);
+    }
+    return data;
+  }
+
+  async function sbSelect(table, query = "select=*") {
+    const resp = await fetch(`${sbBase()}/rest/v1/${table}?${query}`, {
+      headers: sbHeaders(),
+    });
+    const data = await resp.json().catch(() => []);
+    if (!resp.ok) {
+      throw new Error((data && data.message) || `Failed to load ${table}`);
+    }
+    return data;
+  }
+
+  function dataUrlToBlob(dataUrl) {
+    const [meta, b64] = dataUrl.split(",");
+    const mimeMatch = /data:([^;]+);base64/.exec(meta || "");
+    const mime = mimeMatch ? mimeMatch[1] : "image/jpeg";
+    const bin = atob(b64);
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return { blob: new Blob([arr], { type: mime }), mime };
+  }
+
+  /**
+   * Resize and compress a photo in the browser before upload (max 800px, JPEG 0.82)
+   * so relatives on Android mobile data get fast uploads.
+   */
+  function compressImageFile(file, maxDim = 800, quality = 0.82) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("Could not read image file"));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error("Invalid image file"));
+        img.onload = () => {
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            if (width >= height) {
+              height = Math.round((height * maxDim) / width);
+              width = maxDim;
+            } else {
+              width = Math.round((width * maxDim) / height);
+              height = maxDim;
+            }
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, width, height);
+          resolve(canvas.toDataURL("image/jpeg", quality));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  return {
+    isSupabaseMode,
+    getToken,
+    setToken,
+    compressImageFile,
+
+    async getTree() {
+      if (!isSupabaseMode()) return localRequest("/api/tree");
+      const [settingsRows, people, relationships] = await Promise.all([
+        sbSelect("settings", "select=key,value"),
+        sbSelect("people", "select=*&order=id.asc"),
+        sbSelect("relationships", "select=*&order=id.asc"),
+      ]);
+      const settings = {};
+      for (const r of settingsRows) settings[r.key] = r.value;
+      return { settings, people, relationships };
+    },
+
+    async getSession() {
+      if (!isSupabaseMode()) return localRequest("/api/session");
+      const tok = getToken();
+      if (!tok) return { authenticated: false, role: "viewer", label: "Guest" };
+      return sbRpc("verify_token", { p_token: tok, p_touch: false });
+    },
+
+    async verifyToken(token) {
+      if (!isSupabaseMode()) {
+        return localRequest("/api/auth/verify", {
+          method: "POST",
+          body: JSON.stringify({ token }),
+        });
+      }
+      const res = await sbRpc("verify_token", { p_token: token, p_touch: true });
+      if (!res || !res.authenticated) {
+        throw new Error("Invalid or revoked access token");
+      }
+      return res;
+    },
+
+    async uploadPhoto(imageDataUrl) {
+      if (!isSupabaseMode()) {
+        return localRequest("/api/upload", {
+          method: "POST",
+          body: JSON.stringify({ image_data: imageDataUrl }),
+        });
+      }
+      const { blob, mime } = dataUrlToBlob(imageDataUrl);
+      const ext = mime === "image/png" ? "png" : mime === "image/webp" ? "webp" : "jpg";
+      const fileName = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${ext}`;
+      const uploadUrl = `${sbBase()}/storage/v1/object/family-photos/${fileName}`;
+      const key = cfg().supabaseAnonKey.trim();
+      const resp = await fetch(uploadUrl, {
+        method: "POST",
+        headers: {
+          apikey: key,
+          Authorization: `Bearer ${key}`,
+          "Content-Type": mime,
+        },
+        body: blob,
+      });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        throw new Error(err.message || err.error || "Photo upload failed");
+      }
+      return {
+        photo_url: `${sbBase()}/storage/v1/object/public/family-photos/${fileName}`,
+      };
+    },
+
+    async listSubmissions(status = "") {
+      if (!isSupabaseMode()) {
+        return localRequest(`/api/submissions${status ? `?status=${encodeURIComponent(status)}` : ""}`);
+      }
+      return sbRpc("list_submissions", { p_token: getToken(), p_status: status || null });
+    },
+
+    async createSubmission(body) {
+      if (!isSupabaseMode()) {
+        return localRequest("/api/submissions", {
+          method: "POST",
+          body: JSON.stringify(body),
+        });
+      }
+      return sbRpc("create_submission", {
+        p_token: getToken(),
+        p_action: body.action || "add_person",
+        p_payload: body.payload || {},
+        p_target_person_id: body.target_person_id || null,
+      });
+    },
+
+    async approveSubmission(id, body = {}) {
+      if (!isSupabaseMode()) {
+        return localRequest(`/api/admin/submissions/${id}/approve`, {
+          method: "POST",
+          body: JSON.stringify(body),
+        });
+      }
+      return sbRpc("approve_submission", {
+        p_token: getToken(),
+        p_submission_id: id,
+        p_override_payload: body.payload || null,
+        p_admin_note: body.admin_note || "",
+      });
+    },
+
+    async rejectSubmission(id, adminNote = "") {
+      if (!isSupabaseMode()) {
+        return localRequest(`/api/admin/submissions/${id}/reject`, {
+          method: "POST",
+          body: JSON.stringify({ admin_note: adminNote }),
+        });
+      }
+      return sbRpc("reject_submission", {
+        p_token: getToken(),
+        p_submission_id: id,
+        p_admin_note: adminNote || "",
+      });
+    },
+
+    async createPerson(body) {
+      if (!isSupabaseMode()) {
+        return localRequest("/api/admin/people", {
+          method: "POST",
+          body: JSON.stringify(body),
+        });
+      }
+      return sbRpc("admin_create_person", { p_token: getToken(), p_data: body });
+    },
+
+    async updatePerson(id, body) {
+      if (!isSupabaseMode()) {
+        return localRequest(`/api/admin/people/${id}`, {
+          method: "PUT",
+          body: JSON.stringify(body),
+        });
+      }
+      return sbRpc("admin_update_person", {
+        p_token: getToken(),
+        p_person_id: id,
+        p_data: body,
+      });
+    },
+
+    async deletePerson(id) {
+      if (!isSupabaseMode()) {
+        return localRequest(`/api/admin/people/${id}`, { method: "DELETE" });
+      }
+      return sbRpc("admin_delete_person", { p_token: getToken(), p_person_id: id });
+    },
+
+    async listTokens() {
+      if (!isSupabaseMode()) return localRequest("/api/admin/tokens");
+      return sbRpc("admin_list_tokens", { p_token: getToken() });
+    },
+
+    async createToken(body) {
+      if (!isSupabaseMode()) {
+        return localRequest("/api/admin/tokens", {
+          method: "POST",
+          body: JSON.stringify(body),
+        });
+      }
+      return sbRpc("admin_create_token", {
+        p_token: getToken(),
+        p_label: body.label || "",
+        p_role: body.role || "contributor",
+        p_custom_code: body.token_code || "",
+      });
+    },
+
+    async updateToken(id, body) {
+      if (!isSupabaseMode()) {
+        return localRequest(`/api/admin/tokens/${id}`, {
+          method: "PATCH",
+          body: JSON.stringify(body),
+        });
+      }
+      return sbRpc("admin_update_token", {
+        p_token: getToken(),
+        p_token_id: id,
+        p_is_active: typeof body.is_active === "boolean" ? body.is_active : null,
+        p_label: body.label || null,
+      });
+    },
+
+    async updateSettings(body) {
+      if (!isSupabaseMode()) {
+        return localRequest("/api/admin/settings", {
+          method: "PUT",
+          body: JSON.stringify(body),
+        });
+      }
+      return sbRpc("admin_update_settings", {
+        p_token: getToken(),
+        p_site_title: body.site_title || "Our Family Archive",
+        p_site_subtitle: body.site_subtitle || "",
+      });
+    },
+
+    async resetTree() {
+      if (!isSupabaseMode()) {
+        return localRequest("/api/admin/reset", { method: "POST", body: "{}" });
+      }
+      return sbRpc("admin_reset_tree", { p_token: getToken() });
+    },
+  };
+})();
