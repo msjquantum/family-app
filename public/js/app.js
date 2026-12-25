@@ -13,6 +13,8 @@
     isUploadingPhoto: false,
     isSubmittingForm: false,
     photoRemoved: false,
+    // 'default-father' (eldest patriarch's lineage), 'full' (everyone), or { personId, personName, side: 'father'|'mother' }
+    lineageFilter: { mode: "default-father", side: "father" },
   };
 
   function escapeHtml(str) {
@@ -171,13 +173,299 @@
   // ------------------------------------------------------------------
   const TREE_CACHE_KEY = "family_archive_tree_cache_v1";
 
+  function buildGraphMaps() {
+    const byId = new Map(state.people.map((p) => [p.id, p]));
+    const parentsOf = new Map();
+    const childrenOf = new Map();
+    const spousesOf = new Map();
+
+    for (const p of state.people) {
+      parentsOf.set(p.id, []);
+      childrenOf.set(p.id, []);
+      spousesOf.set(p.id, []);
+    }
+    for (const r of state.relationships) {
+      if (!byId.has(r.person1_id) || !byId.has(r.person2_id)) continue;
+      if (r.type === "parent_child") {
+        parentsOf.get(r.person2_id).push(r.person1_id);
+        childrenOf.get(r.person1_id).push(r.person2_id);
+      } else if (r.type === "spouse") {
+        spousesOf.get(r.person1_id).push(r.person2_id);
+        spousesOf.get(r.person2_id).push(r.person1_id);
+      }
+    }
+    return { byId, parentsOf, childrenOf, spousesOf };
+  }
+
+  function findEldestPatriarch(graph) {
+    const { byId, parentsOf, childrenOf, spousesOf } = graph;
+    const roots = state.people.filter(
+      (p) =>
+        (parentsOf.get(p.id) || []).length === 0 &&
+        (spousesOf.get(p.id) || []).every((sid) => (parentsOf.get(sid) || []).length === 0)
+    );
+    if (!roots.length) return state.people[0] || null;
+
+    // Count descendants for each root so we pick the main founding patriarch
+    const countDesc = (startId) => {
+      const seen = new Set([startId]);
+      const q = [startId];
+      while (q.length) {
+        const cur = q.shift();
+        for (const cid of childrenOf.get(cur) || []) {
+          if (!seen.has(cid)) {
+            seen.add(cid);
+            q.push(cid);
+          }
+        }
+      }
+      return seen.size;
+    };
+
+    const maleRoots = roots.filter((p) => (p.gender || "").toLowerCase() === "male");
+    const pool = maleRoots.length ? maleRoots : roots;
+    pool.sort((a, b) => {
+      const ya = a.birth_year ? parseInt(a.birth_year, 10) : 9999;
+      const yb = b.birth_year ? parseInt(b.birth_year, 10) : 9999;
+      if (!isNaN(ya) && !isNaN(yb) && ya !== yb) return ya - yb;
+      const da = countDesc(a.id);
+      const db = countDesc(b.id);
+      if (da !== db) return db - da;
+      return a.id - b.id;
+    });
+    return pool[0] || null;
+  }
+
+  function getVisibleTreeSubset() {
+    if (!state.lineageFilter || state.lineageFilter.mode === "full" || !state.people.length) {
+      return { people: state.people, relationships: state.relationships };
+    }
+
+    const graph = buildGraphMaps();
+    const { byId, parentsOf, childrenOf, spousesOf } = graph;
+
+    // Default mode: Father's Side descending from the eldest patriarch across all generations
+    if (state.lineageFilter.mode === "default-father") {
+      const patriarch = findEldestPatriarch(graph);
+      if (!patriarch) return { people: state.people, relationships: state.relationships };
+
+      const included = new Set([patriarch.id]);
+      const downQueue = [patriarch.id];
+      while (downQueue.length) {
+        const cur = downQueue.shift();
+        for (const cid of childrenOf.get(cur) || []) {
+          if (!included.has(cid)) {
+            included.add(cid);
+            downQueue.push(cid);
+          }
+        }
+      }
+      // Include spouses of everyone in the patriarch's lineage (without walking up in-laws' parents)
+      const bloodline = Array.from(included);
+      for (const pid of bloodline) {
+        for (const sid of spousesOf.get(pid) || []) {
+          included.add(sid);
+        }
+      }
+      const filteredPeople = state.people.filter((p) => included.has(p.id));
+      const filteredRels = state.relationships.filter(
+        (r) => included.has(r.person1_id) && included.has(r.person2_id)
+      );
+      return {
+        people: filteredPeople,
+        relationships: filteredRels,
+        anchorName: patriarch.full_name,
+      };
+    }
+
+    // Individual person's Father's Side or Mother's Side
+    const { personId, side } = state.lineageFilter;
+    const pars = parentsOf.get(personId) || [];
+    const father = pars.find((id) => (byId.get(id)?.gender || "").toLowerCase() === "male") || null;
+    const mother = pars.find((id) => (byId.get(id)?.gender || "").toLowerCase() === "female") || null;
+    const sideParentId = side === "father" ? father : mother;
+    const otherParentId = side === "father" ? mother : father;
+
+    if (!sideParentId) {
+      return { people: state.people, relationships: state.relationships };
+    }
+
+    // 1. Walk UP from sideParentId to collect all bloodline ancestors on that side
+    const ancestors = new Set([sideParentId]);
+    const upQueue = [sideParentId];
+    while (upQueue.length) {
+      const cur = upQueue.shift();
+      for (const pid of parentsOf.get(cur) || []) {
+        if (!ancestors.has(pid)) {
+          ancestors.add(pid);
+          upQueue.push(pid);
+        }
+      }
+    }
+
+    // 2. Walk DOWN through all descendants of those ancestors + focused person
+    const included = new Set(ancestors);
+    included.add(personId);
+    const downQueue = Array.from(ancestors);
+    downQueue.push(personId);
+
+    while (downQueue.length) {
+      const cur = downQueue.shift();
+      for (const cid of childrenOf.get(cur) || []) {
+        if (!included.has(cid)) {
+          included.add(cid);
+          downQueue.push(cid);
+        }
+      }
+    }
+
+    // 3. Add direct spouses of included bloodline members (do NOT walk up their other parents/siblings)
+    const bloodlineSnapshot = Array.from(included);
+    for (const pid of bloodlineSnapshot) {
+      for (const sid of spousesOf.get(pid) || []) {
+        included.add(sid);
+      }
+    }
+
+    const filteredPeople = state.people.filter((p) => included.has(p.id));
+    const filteredRels = state.relationships.filter((r) => {
+      if (!included.has(r.person1_id) || !included.has(r.person2_id)) return false;
+      if (otherParentId && r.type === "parent_child" && r.person2_id === otherParentId) {
+        return false;
+      }
+      return true;
+    });
+
+    return { people: filteredPeople, relationships: filteredRels };
+  }
+
+  function updateSideToggleButton(flashLabel = false) {
+    const btn = document.getElementById("side-toggle-btn");
+    if (!btn) return;
+    const labelEl = btn.querySelector(".side-toggle-label");
+    const f = state.lineageFilter;
+    const isMother = Boolean(f && f.side === "mother");
+
+    btn.classList.toggle("is-mother", isMother);
+    btn.title = isMother ? "Showing Mother's Side (tap for Father's Side)" : "Showing Father's Side (tap for Mother's Side)";
+    if (labelEl) {
+      labelEl.textContent = isMother ? "Mother's Side" : "Father's Side";
+    }
+    if (flashLabel) {
+      btn.classList.add("expanded");
+      clearTimeout(updateSideToggleButton._timer);
+      updateSideToggleButton._timer = setTimeout(() => {
+        btn.classList.remove("expanded");
+      }, 2200);
+    }
+  }
+
+  function toggleFatherMotherSide() {
+    const f = state.lineageFilter;
+    // If focused on a specific person, flip between their Father's Side and Mother's Side
+    if (f && f.personId) {
+      const nextSide = f.side === "father" ? "mother" : "father";
+      const { parents } = getRelatives(f.personId);
+      const hasTarget = parents.some(
+        (par) => (par.gender || "").toLowerCase() === (nextSide === "father" ? "male" : "female")
+      );
+      if (!hasTarget) {
+        showToast(
+          `${nextSide === "father" ? "Father" : "Mother"} is not recorded for ${f.personName} yet`,
+          true
+        );
+        return;
+      }
+      applyLineageFilter(f.personId, nextSide);
+      updateSideToggleButton(true);
+      return;
+    }
+
+    // If currently in default-father or full mode, find a person with a mother recorded (prefer one whose mother has parents)
+    if (!f || f.side !== "mother") {
+      const graph = buildGraphMaps();
+      const candidates = state.people.filter((p) => {
+        const pars = graph.parentsOf.get(p.id) || [];
+        return pars.some((id) => (graph.byId.get(id)?.gender || "").toLowerCase() === "female");
+      });
+      if (!candidates.length) {
+        showToast("No mother relationship recorded in the tree yet", true);
+        return;
+      }
+      // Prefer a candidate whose mother has parents (a maternal tree to explore)
+      candidates.sort((a, b) => {
+        const momA = (graph.parentsOf.get(a.id) || []).find((id) => (graph.byId.get(id)?.gender || "").toLowerCase() === "female");
+        const momB = (graph.parentsOf.get(b.id) || []).find((id) => (graph.byId.get(id)?.gender || "").toLowerCase() === "female");
+        const hasParA = momA ? (graph.parentsOf.get(momA) || []).length : 0;
+        const hasParB = momB ? (graph.parentsOf.get(momB) || []).length : 0;
+        if (hasParA !== hasParB) return hasParB - hasParA;
+        return a.id - b.id;
+      });
+      applyLineageFilter(candidates[0].id, "mother");
+      updateSideToggleButton(true);
+    } else {
+      state.lineageFilter = { mode: "default-father", side: "father" };
+      const subset = getVisibleTreeSubset();
+      window.FamilyTreeView.render(subset.people, subset.relationships);
+      updateLineageBanner(subset.people.length, subset.anchorName);
+      updateSideToggleButton(true);
+      window.FamilyTreeView.fitToView();
+    }
+  }
+
+  function updateLineageBanner(visibleCount, anchorName = "") {
+    const banner = document.getElementById("lineage-banner");
+    const textEl = document.getElementById("lineage-banner-text");
+    updateSideToggleButton();
+
+    if (!state.lineageFilter || state.lineageFilter.mode === "full") {
+      banner.classList.add("hidden");
+      return;
+    }
+    if (state.lineageFilter.mode === "default-father") {
+      // Only show banner in default mode if there are hidden maternal-side members
+      if (visibleCount >= state.people.length) {
+        banner.classList.add("hidden");
+        return;
+      }
+      textEl.textContent = `Father's Side — ${anchorName || "Eldest Lineage"} (${visibleCount})`;
+      banner.classList.remove("hidden");
+      return;
+    }
+    const sideLabel = state.lineageFilter.side === "father" ? "Father's Side" : "Mother's Side";
+    textEl.textContent = `${sideLabel} of ${state.lineageFilter.personName} (${visibleCount})`;
+    banner.classList.remove("hidden");
+  }
+
+  function applyLineageFilter(personId, side) {
+    const p = getPersonById(personId);
+    if (!p) return;
+    state.lineageFilter = { mode: "person", personId: p.id, personName: p.full_name, side };
+    closeProfile();
+    switchView("tree");
+    const subset = getVisibleTreeSubset();
+    window.FamilyTreeView.render(subset.people, subset.relationships);
+    updateLineageBanner(subset.people.length);
+    window.FamilyTreeView.fitToView();
+    window.FamilyTreeView.focusPerson(p.id);
+  }
+
+  function clearLineageFilter() {
+    state.lineageFilter = { mode: "full", side: "father" };
+    updateLineageBanner(state.people.length);
+    window.FamilyTreeView.render(state.people, state.relationships);
+    window.FamilyTreeView.fitToView();
+  }
+
   function applyTreeData(data, shouldFit = false) {
     state.people = data.people || [];
     state.relationships = data.relationships || [];
     applySettings(data.settings);
 
     document.getElementById("member-count").textContent = String(state.people.length);
-    window.FamilyTreeView.render(state.people, state.relationships);
+    const subset = getVisibleTreeSubset();
+    window.FamilyTreeView.render(subset.people, subset.relationships);
+    updateLineageBanner(subset.people.length, subset.anchorName);
     if (shouldFit) {
       window.FamilyTreeView.fitToView();
     }
@@ -406,6 +694,21 @@
       }
     }
 
+    const hasFather = parents.some((par) => (par.gender || "").toLowerCase() === "male");
+    const hasMother = parents.some((par) => (par.gender || "").toLowerCase() === "female");
+    const lineageSection =
+      hasFather || hasMother
+        ? `
+        <div class="profile-section">
+          <h4>Focus Lineage</h4>
+          <div class="lineage-btn-row">
+            ${hasFather ? `<button class="btn btn-outline btn-sm" id="prof-lineage-father-btn">Lineage: Father's Side</button>` : ""}
+            ${hasMother ? `<button class="btn btn-outline btn-sm" id="prof-lineage-mother-btn">Lineage: Mother's Side</button>` : ""}
+          </div>
+        </div>
+      `
+        : "";
+
     const content = document.getElementById("profile-content");
     content.innerHTML = `
       <div class="profile-hero">
@@ -419,6 +722,7 @@
       ${renderRelGroup("Parents", parents)}
       ${renderRelGroup("Spouse / Partner", spouses)}
       ${renderRelGroup("Children", children)}
+      ${lineageSection}
       ${actionButtons}
     `;
 
@@ -436,6 +740,16 @@
         openProfile(jid);
       });
     });
+
+    const lineageFatherBtn = document.getElementById("prof-lineage-father-btn");
+    if (lineageFatherBtn) {
+      lineageFatherBtn.addEventListener("click", () => applyLineageFilter(p.id, "father"));
+    }
+
+    const lineageMotherBtn = document.getElementById("prof-lineage-mother-btn");
+    if (lineageMotherBtn) {
+      lineageMotherBtn.addEventListener("click", () => applyLineageFilter(p.id, "mother"));
+    }
 
     const editBtn = document.getElementById("prof-edit-btn");
     if (editBtn) {
@@ -726,6 +1040,16 @@
         mode: canDirectEdit() ? "admin-add" : "suggest-add",
       });
     });
+
+    // Clear active lineage filter & single left-side Father/Mother toggle
+    const clearLineageBtn = document.getElementById("clear-lineage-btn");
+    if (clearLineageBtn) {
+      clearLineageBtn.addEventListener("click", clearLineageFilter);
+    }
+    const sideToggleBtn = document.getElementById("side-toggle-btn");
+    if (sideToggleBtn) {
+      sideToggleBtn.addEventListener("click", toggleFatherMotherSide);
+    }
 
     // Branch filter
     document.getElementById("branch-filter").addEventListener("change", renderDirectory);
