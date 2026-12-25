@@ -169,21 +169,51 @@
   // ------------------------------------------------------------------
   // Tree, Directory & Search Rendering
   // ------------------------------------------------------------------
-  async function refreshAll() {
-    const data = await window.FamilyAPI.getTree();
+  const TREE_CACHE_KEY = "family_archive_tree_cache_v1";
+
+  function applyTreeData(data, shouldFit = false) {
     state.people = data.people || [];
     state.relationships = data.relationships || [];
     applySettings(data.settings);
 
     document.getElementById("member-count").textContent = String(state.people.length);
     window.FamilyTreeView.render(state.people, state.relationships);
+    if (shouldFit) {
+      window.FamilyTreeView.fitToView();
+    }
     renderDirectory();
     populateRelativeSelects();
+  }
 
+  function loadCachedTree() {
+    try {
+      const raw = localStorage.getItem(TREE_CACHE_KEY);
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.people)) {
+        applyTreeData(parsed, true);
+        return true;
+      }
+    } catch {
+      // Ignore invalid cache
+    }
+    return false;
+  }
+
+  async function refreshAll(fitAfter = false) {
+    const data = await window.FamilyAPI.getTree();
+    try {
+      localStorage.setItem(TREE_CACHE_KEY, JSON.stringify(data));
+    } catch {
+      // Ignore quota errors
+    }
+    applyTreeData(data, fitAfter);
+
+    // Load submissions in background without blocking tree render
     if (state.session.authenticated && state.session.role === "admin") {
-      await window.FamilyAdmin.loadQueue();
+      window.FamilyAdmin.loadQueue().catch(() => {});
     } else if (state.session.authenticated) {
-      await loadMySubmissions();
+      loadMySubmissions().catch(() => {});
     }
   }
 
@@ -970,10 +1000,15 @@
       navigator.serviceWorker.register("./sw.js").catch(() => {});
     }
 
+    // Render cached tree instantly (<50ms) before network requests finish
+    const hadCache = loadCachedTree();
+
     await handleMagicLink();
-    await refreshSession();
-    await refreshAll();
-    window.FamilyTreeView.fitToView();
+    // Fetch session and fresh tree in parallel instead of sequentially
+    await Promise.all([refreshSession(), refreshAll(!hadCache)]);
+    if (!hadCache) {
+      window.FamilyTreeView.fitToView();
+    }
 
     // Record anonymous visit in background (privacy-friendly, no cookies)
     try {

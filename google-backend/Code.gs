@@ -49,11 +49,27 @@ const SCHEMAS = {
 // ============================================================================
 // HTTP Entry Points (CORS-clean: GET + text/plain POST)
 // ============================================================================
+const TREE_CACHE_KEY = "family_tree_json_v1";
+const TREE_CACHE_SECONDS = 300; // 5 minutes in Apps Script RAM cache
+
+function invalidateTreeCache_() {
+  try {
+    CacheService.getScriptCache().remove(TREE_CACHE_KEY);
+  } catch (_) {}
+}
+
 function doGet(e) {
   try {
     const action = (e && e.parameter && e.parameter.action) || "get_tree";
     if (action === "get_tree") {
-      return jsonOut_(getTreeData_());
+      const cache = CacheService.getScriptCache();
+      const cached = cache.get(TREE_CACHE_KEY);
+      if (cached) {
+        return ContentService.createTextOutput(cached).setMimeType(ContentService.MimeType.JSON);
+      }
+      const json = JSON.stringify(getTreeData_());
+      try { cache.put(TREE_CACHE_KEY, json, TREE_CACHE_SECONDS); } catch (_) {}
+      return ContentService.createTextOutput(json).setMimeType(ContentService.MimeType.JSON);
     }
     return jsonOut_({ ok: true, message: "Family Archive Google Backend is running" });
   } catch (err) {
@@ -79,38 +95,65 @@ function doPost(e) {
     // Mutating actions acquire script lock to prevent race conditions
     lock.waitLock(15000);
     try {
+      const mutatesTree = [
+        "approve_submission",
+        "admin_create_person",
+        "admin_update_person",
+        "admin_delete_person",
+        "admin_delete_relationship",
+        "admin_update_settings",
+        "admin_reset_tree",
+      ].indexOf(action) !== -1;
+
+      let result;
       switch (action) {
         case "verify_token":
-          return jsonOut_(verifyToken_(token, true));
+          result = verifyToken_(token, true);
+          break;
         case "upload_photo":
-          return jsonOut_(uploadPhoto_(token, body.image_data || ""));
+          result = uploadPhoto_(token, body.image_data || "");
+          break;
         case "create_submission":
-          return jsonOut_(createSubmission_(token, body.sub_action, body.payload || {}, body.target_person_id));
+          result = createSubmission_(token, body.sub_action, body.payload || {}, body.target_person_id);
+          break;
         case "approve_submission":
-          return jsonOut_(approveSubmission_(token, Number(body.submission_id), body.override_payload || null, body.admin_note || ""));
+          result = approveSubmission_(token, Number(body.submission_id), body.override_payload || null, body.admin_note || "");
+          break;
         case "reject_submission":
-          return jsonOut_(rejectSubmission_(token, Number(body.submission_id), body.admin_note || ""));
+          result = rejectSubmission_(token, Number(body.submission_id), body.admin_note || "");
+          break;
         case "admin_create_person":
-          return jsonOut_(adminCreatePerson_(token, body.data || {}));
+          result = adminCreatePerson_(token, body.data || {});
+          break;
         case "admin_update_person":
-          return jsonOut_(adminUpdatePerson_(token, Number(body.person_id), body.data || {}));
+          result = adminUpdatePerson_(token, Number(body.person_id), body.data || {});
+          break;
         case "admin_delete_person":
-          return jsonOut_(adminDeletePerson_(token, Number(body.person_id)));
+          result = adminDeletePerson_(token, Number(body.person_id));
+          break;
         case "admin_delete_relationship":
-          return jsonOut_(adminDeleteRelationship_(token, Number(body.rel_id)));
+          result = adminDeleteRelationship_(token, Number(body.rel_id));
+          break;
         case "admin_create_token":
-          return jsonOut_(adminCreateToken_(token, body.label || "", body.role || "contributor", body.custom_code || ""));
+          result = adminCreateToken_(token, body.label || "", body.role || "contributor", body.custom_code || "");
+          break;
         case "admin_update_token":
-          return jsonOut_(adminUpdateToken_(token, Number(body.token_id), body.is_active, body.label, body.role));
+          result = adminUpdateToken_(token, Number(body.token_id), body.is_active, body.label, body.role);
+          break;
         case "admin_update_settings":
-          return jsonOut_(adminUpdateSettings_(token, body.site_title || "", body.site_subtitle || ""));
+          result = adminUpdateSettings_(token, body.site_title || "", body.site_subtitle || "");
+          break;
         case "admin_reset_tree":
-          return jsonOut_(adminResetTree_(token));
+          result = adminResetTree_(token);
+          break;
         case "record_visit":
-          return jsonOut_(recordVisit_(body.visitor_id || "", body.device_type || "desktop"));
+          result = recordVisit_(body.visitor_id || "", body.device_type || "desktop");
+          break;
         default:
           return jsonOut_({ error: "Unknown action: " + action });
       }
+      if (mutatesTree) invalidateTreeCache_();
+      return jsonOut_(result);
     } finally {
       lock.releaseLock();
     }
@@ -127,7 +170,10 @@ function jsonOut_(obj) {
 // ============================================================================
 // Spreadsheet & Drive Helpers
 // ============================================================================
-function getDb_() {
+let _cachedDb = null;
+
+function getDb_(ensure) {
+  if (_cachedDb) return _cachedDb;
   const props = PropertiesService.getScriptProperties();
   let id = props.getProperty("DB_SHEET_ID");
   let ss = null;
@@ -142,8 +188,11 @@ function getDb_() {
       ss = SpreadsheetApp.create(DB_SHEET_NAME);
     }
     props.setProperty("DB_SHEET_ID", ss.getId());
+    ensureSheets_(ss);
+  } else if (ensure) {
+    ensureSheets_(ss);
   }
-  ensureSheets_(ss);
+  _cachedDb = ss;
   return ss;
 }
 
@@ -770,8 +819,9 @@ function adminGetVisitorStats_(token) {
 // ONE-CLICK MIGRATION FROM SUPABASE -> GOOGLE SHEETS + GOOGLE DRIVE
 // ============================================================================
 function setupAndMigrateFromSupabase() {
-  const ss = getDb_();
+  const ss = getDb_(true);
   const folder = getPhotosFolder_();
+  invalidateTreeCache_();
 
   const sbGet = function (table, query) {
     const resp = UrlFetchApp.fetch(SUPABASE_URL + "/rest/v1/" + table + "?" + query, {
