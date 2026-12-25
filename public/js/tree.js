@@ -1,13 +1,18 @@
 /**
- * Interactive Pan & Zoom Multi-Generational Family Tree Renderer.
+ * Interactive Pan & Zoom Multi-Generational Family Tree Renderer
+ * - Subtree-aligned layout (zero crossing lines, clear branch separation)
+ * - Tightly paired married couples vs. clearly grouped sibling clusters
+ * - Color-coded connectors (thicker forest-green sibling bus vs. terracotta spouse connector)
+ * - Collapsible branches (+N / -) for scaling to hundreds of relatives
  */
 window.FamilyTreeView = (() => {
   const CARD_W = 196;
   const CARD_H = 92;
-  const COUPLE_GAP = 22;
-  const UNIT_GAP = 46;
-  const GEN_GAP = 148;
-  const PAD = 80;
+  const COUPLE_GAP = 14;
+  const SIBLING_GAP = 44;
+  const BRANCH_GAP = 104;
+  const GEN_GAP = 152;
+  const PAD = 90;
 
   let viewportEl, stageEl, linksEl, nodesEl, emptyEl;
   let scale = 1;
@@ -16,6 +21,11 @@ window.FamilyTreeView = (() => {
   let positions = new Map();
   let bounds = { width: 800, height: 600 };
   let onSelectCallback = null;
+
+  // Keep latest data for re-render on collapse/expand
+  let lastPeople = [];
+  let lastRelationships = [];
+  const collapsedKeys = new Set();
 
   // Pan & pinch state
   let isDragging = false;
@@ -40,9 +50,15 @@ window.FamilyTreeView = (() => {
   }
 
   function bindControls() {
-    // Mouse pan
     viewportEl.addEventListener("mousedown", (e) => {
-      if (e.target.closest(".tree-controls") || e.target.closest(".fab")) return;
+      if (
+        e.target.closest(".tree-controls") ||
+        e.target.closest(".tree-legend") ||
+        e.target.closest(".fab") ||
+        e.target.closest(".collapse-pill")
+      ) {
+        return;
+      }
       isDragging = true;
       dragMoved = false;
       startX = e.clientX - tx;
@@ -65,7 +81,6 @@ window.FamilyTreeView = (() => {
       viewportEl.classList.remove("dragging");
     });
 
-    // Wheel zoom around pointer
     viewportEl.addEventListener(
       "wheel",
       (e) => {
@@ -79,11 +94,17 @@ window.FamilyTreeView = (() => {
       { passive: false }
     );
 
-    // Touch pan & pinch zoom
     viewportEl.addEventListener(
       "touchstart",
       (e) => {
-        if (e.target.closest(".tree-controls") || e.target.closest(".fab")) return;
+        if (
+          e.target.closest(".tree-controls") ||
+          e.target.closest(".tree-legend") ||
+          e.target.closest(".fab") ||
+          e.target.closest(".collapse-pill")
+        ) {
+          return;
+        }
         if (e.touches.length === 1) {
           isDragging = true;
           dragMoved = false;
@@ -136,6 +157,15 @@ window.FamilyTreeView = (() => {
     });
     document.getElementById("zoom-fit-btn").addEventListener("click", fitToView);
 
+    const expandAllBtn = document.getElementById("expand-all-btn");
+    if (expandAllBtn) {
+      expandAllBtn.addEventListener("click", () => {
+        collapsedKeys.clear();
+        render(lastPeople, lastRelationships);
+        fitToView();
+      });
+    }
+
     let resizeTimer;
     window.addEventListener("resize", () => {
       clearTimeout(resizeTimer);
@@ -150,7 +180,7 @@ window.FamilyTreeView = (() => {
   }
 
   function zoomAt(mx, my, factor) {
-    const newScale = Math.min(2.2, Math.max(0.28, scale * factor));
+    const newScale = Math.min(2.2, Math.max(0.22, scale * factor));
     const ratio = newScale / scale;
     tx = mx - (mx - tx) * ratio;
     ty = my - (my - ty) * ratio;
@@ -169,7 +199,6 @@ window.FamilyTreeView = (() => {
 
   function formatDates(p) {
     if (p.birth_year && p.death_year) return `${p.birth_year} – ${p.death_year}`;
-    if (p.birth_year && p.is_living) return `b. ${p.birth_year}`;
     if (p.birth_year) return `b. ${p.birth_year}`;
     if (p.death_year) return `d. ${p.death_year}`;
     return p.is_living ? "Living" : "";
@@ -184,9 +213,9 @@ window.FamilyTreeView = (() => {
   }
 
   /**
-   * Compute multi-generation layout with couples paired horizontally and children centered beneath parents.
+   * Build hierarchical family units (couples or singles) and compute subtree-aligned layout.
    */
-  function computeLayout(people, relationships) {
+  function buildTreeLayout(people, relationships) {
     const byId = new Map(people.map((p) => [p.id, p]));
     const parentsOf = new Map();
     const childrenOf = new Map();
@@ -201,140 +230,239 @@ window.FamilyTreeView = (() => {
     for (const r of relationships) {
       if (!byId.has(r.person1_id) || !byId.has(r.person2_id)) continue;
       if (r.type === "parent_child") {
-        parentsOf.get(r.person2_id).push(r.person1_id);
-        childrenOf.get(r.person1_id).push(r.person2_id);
+        if (!parentsOf.get(r.person2_id).includes(r.person1_id)) {
+          parentsOf.get(r.person2_id).push(r.person1_id);
+        }
+        if (!childrenOf.get(r.person1_id).includes(r.person2_id)) {
+          childrenOf.get(r.person1_id).push(r.person2_id);
+        }
       } else if (r.type === "spouse") {
-        spousesOf.get(r.person1_id).push(r.person2_id);
-        spousesOf.get(r.person2_id).push(r.person1_id);
-      }
-    }
-
-    // 1. Assign generation numbers (longest path from roots + spouse alignment)
-    const gen = new Map();
-    for (const p of people) gen.set(p.id, 0);
-
-    for (let iter = 0; iter < people.length + 2; iter++) {
-      let changed = false;
-      for (const r of relationships) {
-        if (!byId.has(r.person1_id) || !byId.has(r.person2_id)) continue;
-        if (r.type === "parent_child") {
-          const g1 = gen.get(r.person1_id);
-          const g2 = gen.get(r.person2_id);
-          if (g2 < g1 + 1) {
-            gen.set(r.person2_id, g1 + 1);
-            changed = true;
-          }
-        } else if (r.type === "spouse") {
-          const g1 = gen.get(r.person1_id);
-          const g2 = gen.get(r.person2_id);
-          const m = Math.max(g1, g2);
-          if (g1 !== m) {
-            gen.set(r.person1_id, m);
-            changed = true;
-          }
-          if (g2 !== m) {
-            gen.set(r.person2_id, m);
-            changed = true;
-          }
+        if (!spousesOf.get(r.person1_id).includes(r.person2_id)) {
+          spousesOf.get(r.person1_id).push(r.person2_id);
+        }
+        if (!spousesOf.get(r.person2_id).includes(r.person1_id)) {
+          spousesOf.get(r.person2_id).push(r.person1_id);
         }
       }
-      if (!changed) break;
     }
 
-    // 2. Group each generation into Family Units (couples or singles)
-    const maxGen = Math.max(0, ...Array.from(gen.values()));
-    const genUnits = Array.from({ length: maxGen + 1 }, () => []);
-    const placed = new Set();
-
-    for (let g = 0; g <= maxGen; g++) {
-      const members = people
-        .filter((p) => gen.get(p.id) === g)
-        .sort((a, b) => (a.birth_year || "9999").localeCompare(b.birth_year || "9999") || a.id - b.id);
-
-      for (const p of members) {
-        if (placed.has(p.id)) continue;
-        const spouse = (spousesOf.get(p.id) || []).find(
-          (sid) => !placed.has(sid) && gen.get(sid) === g
+    const sortPeople = (ids) =>
+      [...ids].sort((a, b) => {
+        const pa = byId.get(a);
+        const pb = byId.get(b);
+        return (
+          (pa.birth_year || "9999").localeCompare(pb.birth_year || "9999") ||
+          a - b
         );
-        if (spouse !== undefined) {
-          placed.add(p.id);
-          placed.add(spouse);
-          genUnits[g].push([p.id, spouse]);
-        } else {
-          placed.add(p.id);
-          genUnits[g].push([p.id]);
+      });
+
+    // Helper: create a unit anchored on primaryId + optional primary spouse
+    const visitedPeople = new Set();
+    const units = [];
+
+    function createUnit(primaryId, depth) {
+      if (visitedPeople.has(primaryId)) return null;
+      visitedPeople.add(primaryId);
+
+      // Pair with first unvisited spouse (prefer placing spouse without parents in this tree)
+      const spouseCandidates = spousesOf.get(primaryId) || [];
+      let spouseId = null;
+      for (const sid of spouseCandidates) {
+        if (!visitedPeople.has(sid)) {
+          spouseId = sid;
+          visitedPeople.add(sid);
+          break;
         }
+      }
+
+      const members = spouseId !== null ? [primaryId, spouseId] : [primaryId];
+      const key = members.slice().sort((a, b) => a - b).join("-");
+
+      // Collect all children of either member in this unit
+      const childSet = new Set();
+      for (const mid of members) {
+        for (const cid of childrenOf.get(mid) || []) {
+          childSet.add(cid);
+        }
+      }
+
+      const sortedChildIds = sortPeople(Array.from(childSet));
+      const childUnits = [];
+      for (const cid of sortedChildIds) {
+        const cu = createUnit(cid, depth + 1);
+        if (cu) childUnits.push(cu);
+      }
+
+      const unit = {
+        key,
+        members,
+        depth,
+        children: childUnits,
+        unitWidth: members.length === 2 ? CARD_W * 2 + COUPLE_GAP : CARD_W,
+        subtreeWidth: 0,
+        totalDescendants: 0,
+        x: 0,
+        y: 0,
+      };
+      units.push(unit);
+      return unit;
+    }
+
+    // Identify root candidates: people with no parents whose spouses also have no parents
+    const rootCandidates = sortPeople(
+      people
+        .filter((p) => (parentsOf.get(p.id) || []).length === 0)
+        .map((p) => p.id)
+    );
+
+    // Prioritize roots that have no spouse with parents (avoid starting at an in-law whose spouse has parents above)
+    const primaryRoots = rootCandidates.filter((pid) =>
+      (spousesOf.get(pid) || []).every((sid) => (parentsOf.get(sid) || []).length === 0)
+    );
+
+    const rootUnits = [];
+    for (const rid of primaryRoots) {
+      const u = createUnit(rid, 0);
+      if (u) rootUnits.push(u);
+    }
+    // Catch any remaining unvisited people (disconnected or cyclic edge cases)
+    for (const p of people) {
+      if (!visitedPeople.has(p.id)) {
+        const u = createUnit(p.id, 0);
+        if (u) rootUnits.push(u);
       }
     }
 
-    // 3. Position rows top-down, ordering children by parent X-center
+    // Bottom-up pass: count descendants and compute subtree widths
+    function measure(unit) {
+      let descCount = 0;
+      for (const c of unit.children) {
+        measure(c);
+        descCount += c.members.length + c.totalDescendants;
+      }
+      unit.totalDescendants = descCount;
+
+      const isCollapsed = collapsedKeys.has(unit.key);
+      if (isCollapsed || unit.children.length === 0) {
+        unit.subtreeWidth = unit.unitWidth;
+      } else {
+        const childrenSpan =
+          unit.children.reduce((acc, c) => acc + c.subtreeWidth, 0) +
+          SIBLING_GAP * (unit.children.length - 1);
+        unit.subtreeWidth = Math.max(unit.unitWidth, childrenSpan);
+      }
+    }
+
+    for (const r of rootUnits) measure(r);
+
+    // Top-down pass: assign exact (x, y) coordinates
     const pos = new Map();
-    let maxRowWidth = 0;
-    const rowWidths = [];
+    const visibleUnits = [];
+    const coupleFrames = [];
+    const siblingGroups = [];
+    const collapseControls = [];
+    let maxGen = 0;
 
-    for (let g = 0; g <= maxGen; g++) {
-      const units = genUnits[g];
-      if (g > 0) {
-        units.sort((uA, uB) => {
-          const avgParentX = (unit) => {
-            const pxs = [];
-            for (const pid of unit) {
-              for (const parId of parentsOf.get(pid) || []) {
-                if (pos.has(parId)) pxs.push(pos.get(parId).x + CARD_W / 2);
-              }
-            }
-            return pxs.length ? pxs.reduce((a, b) => a + b, 0) / pxs.length : 1e9;
-          };
-          return avgParentX(uA) - avgParentX(uB);
+    function place(unit, leftX, depth) {
+      if (depth > maxGen) maxGen = depth;
+      const y = PAD + depth * (CARD_H + GEN_GAP);
+      const unitLeft = leftX + (unit.subtreeWidth - unit.unitWidth) / 2;
+
+      unit.x = unitLeft;
+      unit.y = y;
+      visibleUnits.push(unit);
+
+      if (unit.members.length === 2) {
+        pos.set(unit.members[0], { x: unitLeft, y });
+        pos.set(unit.members[1], { x: unitLeft + CARD_W + COUPLE_GAP, y });
+        coupleFrames.push({
+          x: unitLeft - 8,
+          y: y - 8,
+          w: CARD_W * 2 + COUPLE_GAP + 16,
+          h: CARD_H + 16,
+          leftId: unit.members[0],
+          rightId: unit.members[1],
         });
+      } else {
+        pos.set(unit.members[0], { x: unitLeft, y });
       }
 
-      let cursor = 0;
-      for (const unit of units) {
-        const y = PAD + g * (CARD_H + GEN_GAP);
-        if (unit.length === 2) {
-          pos.set(unit[0], { x: PAD + cursor, y });
-          pos.set(unit[1], { x: PAD + cursor + CARD_W + COUPLE_GAP, y });
-          cursor += CARD_W * 2 + COUPLE_GAP + UNIT_GAP;
-        } else {
-          pos.set(unit[0], { x: PAD + cursor, y });
-          cursor += CARD_W + UNIT_GAP;
+      if (unit.children.length > 0) {
+        const isCollapsed = collapsedKeys.has(unit.key);
+        const parentCenterX = unitLeft + unit.unitWidth / 2;
+        const trunkStartY = unit.members.length === 2 ? y + CARD_H / 2 : y + CARD_H;
+
+        collapseControls.push({
+          key: unit.key,
+          x: parentCenterX,
+          y: y + CARD_H + 18,
+          collapsed: isCollapsed,
+          count: unit.totalDescendants,
+        });
+
+        if (!isCollapsed) {
+          const childrenSpan =
+            unit.children.reduce((acc, c) => acc + c.subtreeWidth, 0) +
+            SIBLING_GAP * (unit.children.length - 1);
+          let cursor = leftX + (unit.subtreeWidth - childrenSpan) / 2;
+
+          const childAnchors = [];
+          for (const c of unit.children) {
+            place(c, cursor, depth + 1);
+            // Connect to the bloodline child (c.members[0]), not their spouse!
+            const childPt = pos.get(c.members[0]);
+            childAnchors.push({
+              x: childPt.x + CARD_W / 2,
+              y: childPt.y,
+            });
+            cursor += c.subtreeWidth + SIBLING_GAP;
+          }
+
+          siblingGroups.push({
+            parentCenterX,
+            trunkStartY,
+            busY: y + CARD_H + GEN_GAP * 0.54,
+            children: childAnchors,
+          });
         }
       }
-      const w = Math.max(0, cursor - UNIT_GAP);
-      rowWidths.push(w);
-      if (w > maxRowWidth) maxRowWidth = w;
     }
 
-    // Center each row horizontally relative to the widest row
-    for (let g = 0; g <= maxGen; g++) {
-      const offset = (maxRowWidth - rowWidths[g]) / 2;
-      if (offset <= 0) continue;
-      for (const unit of genUnits[g]) {
-        for (const pid of unit) {
-          const p = pos.get(pid);
-          if (p) p.x += offset;
-        }
-      }
+    let rootCursor = PAD;
+    for (const r of rootUnits) {
+      place(r, rootCursor, 0);
+      rootCursor += r.subtreeWidth + BRANCH_GAP;
     }
 
-    const totalW = maxRowWidth + PAD * 2;
+    const totalW = Math.max(640, rootCursor - BRANCH_GAP + PAD);
     const totalH = (maxGen + 1) * CARD_H + maxGen * GEN_GAP + PAD * 2;
-    return { pos, width: Math.max(totalW, 600), height: Math.max(totalH, 400), parentsOf };
+
+    return {
+      pos,
+      width: totalW,
+      height: totalH,
+      maxGen,
+      coupleFrames,
+      siblingGroups,
+      collapseControls,
+    };
   }
 
   function render(people, relationships) {
+    lastPeople = people || [];
+    lastRelationships = relationships || [];
+
     nodesEl.innerHTML = "";
     linksEl.innerHTML = "";
     positions.clear();
 
-    if (!people || people.length === 0) {
+    if (!lastPeople.length) {
       emptyEl.classList.remove("hidden");
       return;
     }
     emptyEl.classList.add("hidden");
 
-    const layout = computeLayout(people, relationships);
+    const layout = buildTreeLayout(lastPeople, lastRelationships);
     positions = layout.pos;
     bounds = { width: layout.width, height: layout.height };
 
@@ -343,64 +471,69 @@ window.FamilyTreeView = (() => {
 
     const svgParts = [];
 
-    // Draw spouse connectors
-    const spousePairs = new Set();
-    for (const r of relationships) {
-      if (r.type !== "spouse") continue;
-      const a = positions.get(r.person1_id);
-      const b = positions.get(r.person2_id);
-      if (!a || !b) continue;
-      const [left, right] = a.x <= b.x ? [a, b] : [b, a];
-      const y = left.y + CARD_H / 2;
-      const x1 = left.x + CARD_W;
-      const x2 = right.x;
+    // 1. Subtle warm framing pills around married couples
+    for (const cf of layout.coupleFrames) {
       svgParts.push(
-        `<line x1="${x1}" y1="${y}" x2="${x2}" y2="${y}" stroke="#C27B58" stroke-width="2.5" />`
+        `<rect x="${cf.x}" y="${cf.y}" width="${cf.w}" height="${cf.h}" rx="18" fill="rgba(194, 109, 45, 0.06)" stroke="rgba(194, 109, 45, 0.28)" stroke-width="1.5" stroke-dasharray="5 4" />`
+      );
+      const a = positions.get(cf.leftId);
+      const b = positions.get(cf.rightId);
+      const y = a.y + CARD_H / 2;
+      const x1 = a.x + CARD_W;
+      const x2 = b.x;
+      svgParts.push(
+        `<line x1="${x1}" y1="${y}" x2="${x2}" y2="${y}" stroke="#C26D2D" stroke-width="2.5" />`
       );
       svgParts.push(
-        `<circle cx="${(x1 + x2) / 2}" cy="${y}" r="4.5" fill="#FAF7F2" stroke="#C27B58" stroke-width="2" />`
+        `<circle cx="${(x1 + x2) / 2}" cy="${y}" r="4.5" fill="#FDF1E6" stroke="#C26D2D" stroke-width="2" />`
       );
-      spousePairs.add(`${Math.min(r.person1_id, r.person2_id)}-${Math.max(r.person1_id, r.person2_id)}`);
     }
 
-    // Draw parent -> child connectors (grouped by parent set for clean tree lines)
-    for (const p of people) {
-      const pars = (layout.parentsOf.get(p.id) || []).filter((pid) => positions.has(pid));
-      const childPos = positions.get(p.id);
-      if (!pars.length || !childPos) continue;
-
-      let originX, originY;
-      if (pars.length >= 2) {
-        const p1 = positions.get(pars[0]);
-        const p2 = positions.get(pars[1]);
-        const key = `${Math.min(pars[0], pars[1])}-${Math.max(pars[0], pars[1])}`;
-        if (spousePairs.has(key)) {
-          originX = (p1.x + CARD_W / 2 + p2.x + CARD_W / 2) / 2;
-          originY = Math.max(p1.y, p2.y) + CARD_H / 2;
-        } else {
-          originX = (p1.x + p2.x) / 2 + CARD_W / 2;
-          originY = Math.max(p1.y, p2.y) + CARD_H;
-        }
-      } else {
-        const p1 = positions.get(pars[0]);
-        originX = p1.x + CARD_W / 2;
-        originY = p1.y + CARD_H;
-      }
-
-      const targetX = childPos.x + CARD_W / 2;
-      const targetY = childPos.y;
-      const midY = originY + (targetY - originY) * 0.55;
-
+    // 2. Bold Forest-Green Parent Trunk + Shared Sibling Bus Bar (uniting brothers & sisters)
+    for (const sg of layout.siblingGroups) {
+      const { parentCenterX, trunkStartY, busY, children } = sg;
+      // Vertical trunk from parents to bus bar
       svgParts.push(
-        `<path d="M ${originX} ${originY} L ${originX} ${midY} L ${targetX} ${midY} L ${targetX} ${targetY}" fill="none" stroke="#9EA8A1" stroke-width="2" stroke-linejoin="round" />`
+        `<line x1="${parentCenterX}" y1="${trunkStartY}" x2="${parentCenterX}" y2="${busY}" stroke="#2E5E4E" stroke-width="3.4" stroke-linecap="round" />`
+      );
+
+      if (children.length === 1) {
+        const ch = children[0];
+        svgParts.push(
+          `<path d="M ${parentCenterX} ${busY} L ${ch.x} ${busY} L ${ch.x} ${ch.y}" fill="none" stroke="#2E5E4E" stroke-width="3" stroke-linejoin="round" />`
+        );
+      } else if (children.length > 1) {
+        const minX = Math.min(parentCenterX, ...children.map((c) => c.x));
+        const maxX = Math.max(parentCenterX, ...children.map((c) => c.x));
+        // Thick horizontal sibling bus bar clearly grouping all brothers & sisters
+        svgParts.push(
+          `<line x1="${minX}" y1="${busY}" x2="${maxX}" y2="${busY}" stroke="#2E5E4E" stroke-width="3.6" stroke-linecap="round" />`
+        );
+        // Clean drops to each sibling
+        for (const ch of children) {
+          svgParts.push(
+            `<line x1="${ch.x}" y1="${busY}" x2="${ch.x}" y2="${ch.y}" stroke="#2E5E4E" stroke-width="2.6" />`
+          );
+          svgParts.push(
+            `<circle cx="${ch.x}" cy="${busY}" r="3.2" fill="#2E5E4E" />`
+          );
+        }
+      }
+    }
+
+    // 3. Subtle Generation row labels on the left margin
+    for (let g = 0; g <= layout.maxGen; g++) {
+      const y = PAD + g * (CARD_H + GEN_GAP) + CARD_H / 2 + 4;
+      svgParts.push(
+        `<text x="18" y="${y}" fill="#9AA49D" font-size="11" font-weight="700" font-family="system-ui, sans-serif" letter-spacing="0.06em">GEN ${g + 1}</text>`
       );
     }
 
     linksEl.innerHTML = svgParts.join("");
 
-    // Render person cards
+    // 4. Render visible person cards
     const frag = document.createDocumentFragment();
-    for (const p of people) {
+    for (const p of lastPeople) {
       const pt = positions.get(p.id);
       if (!pt) continue;
       const card = document.createElement("div");
@@ -430,6 +563,30 @@ window.FamilyTreeView = (() => {
 
       frag.appendChild(card);
     }
+
+    // 5. Render Collapse / Expand Branch Pills
+    for (const ctrl of layout.collapseControls) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `collapse-pill ${ctrl.collapsed ? "is-collapsed" : ""}`;
+      btn.style.left = `${ctrl.x}px`;
+      btn.style.top = `${ctrl.y}px`;
+      btn.title = ctrl.collapsed
+        ? `Expand ${ctrl.count} descendant(s)`
+        : "Collapse this branch";
+      btn.textContent = ctrl.collapsed ? `+${ctrl.count}` : "−";
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (collapsedKeys.has(ctrl.key)) {
+          collapsedKeys.delete(ctrl.key);
+        } else {
+          collapsedKeys.add(ctrl.key);
+        }
+        render(lastPeople, lastRelationships);
+      });
+      frag.appendChild(btn);
+    }
+
     nodesEl.appendChild(frag);
   }
 
@@ -437,19 +594,24 @@ window.FamilyTreeView = (() => {
     if (!viewportEl) return;
     const rect = viewportEl.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
-    const sx = (rect.width - 40) / bounds.width;
-    const sy = (rect.height - 40) / bounds.height;
-    scale = Math.min(1.05, Math.max(0.32, Math.min(sx, sy)));
+    const sx = (rect.width - 48) / bounds.width;
+    const sy = (rect.height - 48) / bounds.height;
+    scale = Math.min(1.05, Math.max(0.26, Math.min(sx, sy)));
     tx = (rect.width - bounds.width * scale) / 2;
     ty = Math.max(20, (rect.height - bounds.height * scale) / 2);
     applyTransform();
   }
 
   function focusPerson(personId) {
+    // If person is inside a collapsed branch, expand all so we can focus them
+    if (!positions.has(personId) && collapsedKeys.size > 0) {
+      collapsedKeys.clear();
+      render(lastPeople, lastRelationships);
+    }
     const pt = positions.get(personId);
     if (!pt || !viewportEl) return;
     const rect = viewportEl.getBoundingClientRect();
-    scale = Math.max(scale, 0.95);
+    scale = Math.max(scale, 0.92);
     tx = rect.width / 2 - (pt.x + CARD_W / 2) * scale;
     ty = rect.height / 2 - (pt.y + CARD_H / 2) * scale;
     applyTransform();

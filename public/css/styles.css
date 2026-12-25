@@ -478,6 +478,77 @@ html, body {
   background: var(--surface-alt);
 }
 
+/* Tree Legend & Branch Collapse Pills */
+.tree-legend {
+  position: absolute;
+  top: 14px;
+  left: 16px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--muted);
+  box-shadow: var(--shadow);
+  z-index: 10;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend-line {
+  display: inline-block;
+  width: 20px;
+  border-radius: 999px;
+}
+
+.legend-blood {
+  height: 4px;
+  background: #2E5E4E;
+}
+
+.legend-spouse {
+  height: 2.5px;
+  background: #C26D2D;
+}
+
+.collapse-pill {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  min-width: 24px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1.5px solid #2E5E4E;
+  background: var(--surface);
+  color: #2E5E4E;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(30, 41, 35, 0.14);
+  z-index: 5;
+  transition: background 0.15s, color 0.15s, transform 0.12s;
+}
+
+.collapse-pill:hover {
+  background: #2E5E4E;
+  color: #fff;
+  transform: translate(-50%, -50%) scale(1.08);
+}
+
+.collapse-pill.is-collapsed {
+  background: #2E5E4E;
+  color: #fff;
+}
+
 .fab {
   position: absolute;
   bottom: 20px;
