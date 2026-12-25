@@ -6,7 +6,7 @@
  * - Collapsible branches (+N / -) for scaling to hundreds of relatives
  */
 window.FamilyTreeView = (() => {
-  const CARD_W = 196;
+  const CARD_W = 236;
   const CARD_H = 92;
   const COUPLE_GAP = 14;
   const SIBLING_GAP = 44;

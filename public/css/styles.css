@@ -361,16 +361,17 @@ html, body {
 
 .person-card {
   position: absolute;
-  width: 196px;
+  width: 236px;
   height: 92px;
   background: var(--surface);
   border: 1.5px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
-  padding: 10px;
+  padding: 0;
+  overflow: hidden;
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: stretch;
+  gap: 0;
   cursor: pointer;
   transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
   user-select: none;
@@ -396,9 +397,10 @@ html, body {
 }
 
 .avatar {
-  width: 52px;
-  height: 52px;
-  border-radius: 50%;
+  width: 89px;
+  height: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 0;
   background: var(--surface-alt);
   color: var(--primary);
   display: flex;
@@ -406,21 +408,26 @@ html, body {
   justify-content: center;
   font-family: var(--font-serif);
   font-weight: 700;
-  font-size: 1.05rem;
+  font-size: 1.2rem;
   flex-shrink: 0;
   overflow: hidden;
-  border: 1px solid var(--border);
+  border-right: 1px solid var(--border);
 }
 
 .avatar img {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  display: block;
 }
 
 .card-info {
   min-width: 0;
   flex: 1;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
 }
 
 .card-name {
@@ -640,10 +647,12 @@ html, body {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 14px;
+  padding: 0;
+  height: 92px;
+  overflow: hidden;
   display: flex;
-  align-items: center;
-  gap: 12px;
+  align-items: stretch;
+  gap: 0;
   cursor: pointer;
   transition: border-color 0.15s, transform 0.15s;
 }
@@ -710,9 +719,9 @@ input:focus, select:focus, textarea:focus {
 }
 
 .photo-preview {
-  width: 76px;
-  height: 76px;
-  border-radius: 50%;
+  width: 84px;
+  height: 84px;
+  border-radius: 10px;
   background: var(--surface-alt);
   border: 2px dashed var(--border);
   display: flex;
@@ -868,6 +877,13 @@ input:focus, select:focus, textarea:focus {
   align-items: flex-start;
 }
 
+.sub-body .avatar {
+  width: 72px;
+  height: 72px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+
 .sub-details {
   font-size: 0.88rem;
   line-height: 1.5;
@@ -1006,16 +1022,16 @@ input:focus, select:focus, textarea:focus {
 }
 
 .profile-avatar {
-  width: 112px;
-  height: 112px;
-  border-radius: 50%;
+  width: 132px;
+  height: 132px;
+  border-radius: 12px;
   background: var(--surface-alt);
-  border: 3px solid var(--border);
+  border: 2px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: center;
   font-family: var(--font-serif);
-  font-size: 2rem;
+  font-size: 2.2rem;
   color: var(--primary);
   overflow: hidden;
 }
