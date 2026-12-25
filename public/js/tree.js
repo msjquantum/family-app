@@ -275,7 +275,18 @@ window.FamilyTreeView = (() => {
         }
       }
 
-      const members = spouseId !== null ? [primaryId, spouseId] : [primaryId];
+      let members;
+      if (spouseId !== null) {
+        const g1 = (byId.get(primaryId)?.gender || "").toLowerCase();
+        const g2 = (byId.get(spouseId)?.gender || "").toLowerCase();
+        if (g1 === "female" && g2 === "male") {
+          members = [spouseId, primaryId];
+        } else {
+          members = [primaryId, spouseId];
+        }
+      } else {
+        members = [primaryId];
+      }
       const key = members.slice().sort((a, b) => a - b).join("-");
 
       // Collect all children of either member in this unit
@@ -295,6 +306,7 @@ window.FamilyTreeView = (() => {
 
       const unit = {
         key,
+        bloodlineId: primaryId,
         members,
         depth,
         children: childUnits,
@@ -409,8 +421,8 @@ window.FamilyTreeView = (() => {
           const childAnchors = [];
           for (const c of unit.children) {
             place(c, cursor, depth + 1);
-            // Connect to the bloodline child (c.members[0]), not their spouse!
-            const childPt = pos.get(c.members[0]);
+            // Connect to the bloodline child, not their spouse
+            const childPt = pos.get(c.bloodlineId);
             childAnchors.push({
               x: childPt.x + CARD_W / 2,
               y: childPt.y,
