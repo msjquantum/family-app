@@ -226,9 +226,22 @@ html, body {
   color: var(--success);
 }
 
+.role-badge.owner {
+  background: #E6F0FA;
+  color: #2B5B84;
+}
+
 .role-badge.admin {
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+.token-role-select {
+  width: auto !important;
+  padding: 5px 10px !important;
+  font-size: 0.8rem !important;
+  font-weight: 600;
+  border-radius: 8px;
 }
 
 /* Buttons */

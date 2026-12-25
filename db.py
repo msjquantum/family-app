@@ -81,7 +81,7 @@ class FamilyDB:
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     token_code TEXT UNIQUE NOT NULL,
                     label TEXT NOT NULL,
-                    role TEXT NOT NULL CHECK(role IN ('contributor', 'admin')),
+                    role TEXT NOT NULL CHECK(role IN ('contributor', 'owner', 'admin')),
                     is_active INTEGER DEFAULT 1,
                     created_at TEXT NOT NULL,
                     last_used_at TEXT DEFAULT ''
@@ -314,8 +314,8 @@ class FamilyDB:
         label = label.strip()
         if not label:
             raise ValueError("Token label is required")
-        if role not in ("contributor", "admin"):
-            raise ValueError("Role must be 'contributor' or 'admin'")
+        if role not in ("contributor", "owner", "admin"):
+            raise ValueError("Role must be 'contributor', 'owner', or 'admin'")
 
         code = custom_code.strip().upper() if custom_code and custom_code.strip() else ""
         now = utc_now()
@@ -339,17 +339,24 @@ class FamilyDB:
             return dict(row)
 
     def update_token(
-        self, token_id: int, is_active: Optional[bool] = None, label: Optional[str] = None
+        self,
+        token_id: int,
+        is_active: Optional[bool] = None,
+        label: Optional[str] = None,
+        role: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
+        if role is not None and role not in ("contributor", "owner", "admin"):
+            raise ValueError("Role must be 'contributor', 'owner', or 'admin'")
         with self.connect() as conn:
             row = conn.execute("SELECT * FROM tokens WHERE id = ?", (token_id,)).fetchone()
             if not row:
                 return None
             new_active = row["is_active"] if is_active is None else (1 if is_active else 0)
             new_label = row["label"] if label is None else label.strip() or row["label"]
+            new_role = row["role"] if role is None else role
             conn.execute(
-                "UPDATE tokens SET is_active = ?, label = ? WHERE id = ?",
-                (new_active, new_label, token_id),
+                "UPDATE tokens SET is_active = ?, label = ?, role = ? WHERE id = ?",
+                (new_active, new_label, new_role, token_id),
             )
             updated = conn.execute("SELECT * FROM tokens WHERE id = ?", (token_id,)).fetchone()
             return dict(updated)

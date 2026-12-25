@@ -340,6 +340,7 @@ window.FamilyAPI = (() => {
         p_token_id: id,
         p_is_active: typeof body.is_active === "boolean" ? body.is_active : null,
         p_label: body.label || null,
+        p_role: body.role || null,
       });
     },
 

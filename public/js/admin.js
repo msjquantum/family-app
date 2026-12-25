@@ -298,6 +298,11 @@ window.FamilyAdmin = (() => {
     try {
       const res = await window.FamilyAPI.listTokens();
       const tokens = res.tokens || [];
+      const roleDisplay = {
+        contributor: "Contributor",
+        owner: "Full Owner",
+        admin: "Admin",
+      };
       container.innerHTML = tokens
         .map((t) => {
           const activeLabel = t.is_active ? "Active" : "Revoked";
@@ -309,7 +314,7 @@ window.FamilyAdmin = (() => {
               <div>
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                   <strong>${escapeHtml(t.label)}</strong>
-                  <span class="role-badge ${t.role === "admin" ? "admin" : ""}">${t.role}</span>
+                  <span class="role-badge ${t.role}">${roleDisplay[t.role] || t.role}</span>
                   <span class="status-pill ${statusClass}">${activeLabel}</span>
                 </div>
                 <div style="margin-top:6px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
@@ -318,6 +323,11 @@ window.FamilyAdmin = (() => {
                 </div>
               </div>
               <div class="token-actions">
+                <select class="token-role-select" data-id="${t.id}" aria-label="Change role for ${escapeHtml(t.label)}">
+                  <option value="contributor" ${t.role === "contributor" ? "selected" : ""}>Contributor (needs approval)</option>
+                  <option value="owner" ${t.role === "owner" ? "selected" : ""}>Full Owner (direct edit)</option>
+                  <option value="admin" ${t.role === "admin" ? "selected" : ""}>Admin</option>
+                </select>
                 <button class="btn btn-outline btn-sm copy-link-btn" data-url="${escapeHtml(magicUrl)}">Copy Invite Link</button>
                 <button class="btn btn-ghost btn-sm toggle-token-btn" data-id="${t.id}" data-active="${t.is_active ? "1" : "0"}">
                   ${t.is_active ? "Revoke" : "Re-enable"}
@@ -327,6 +337,21 @@ window.FamilyAdmin = (() => {
           `;
         })
         .join("");
+
+      container.querySelectorAll(".token-role-select").forEach((sel) => {
+        sel.addEventListener("change", async () => {
+          const id = Number(sel.dataset.id);
+          const newRole = sel.value;
+          try {
+            await window.FamilyAPI.updateToken(id, { role: newRole });
+            ctx.showToast(`Role updated to ${roleDisplay[newRole] || newRole}`);
+            await loadTokens();
+          } catch (err) {
+            ctx.showToast(err.message, true);
+            await loadTokens();
+          }
+        });
+      });
 
       container.querySelectorAll(".copy-link-btn").forEach((btn) => {
         btn.addEventListener("click", async () => {

@@ -104,15 +104,17 @@ class FamilyRequestHandler(BaseHTTPRequestHandler):
         return token
 
     def _require_auth(
-        self, query: Dict[str, Any], require_admin: bool = False
+        self, query: Dict[str, Any], require_admin: bool = False, min_role: Optional[str] = None
     ) -> Optional[Dict[str, Any]]:
         code = self._get_token_header(query)
         token = self.server.db.verify_token(code, touch=False)
         if not token:
             self._send_error_json("Valid access token required", HTTPStatus.UNAUTHORIZED)
             return None
-        if require_admin and token["role"] != "admin":
-            self._send_error_json("Admin privileges required", HTTPStatus.FORBIDDEN)
+        levels = {"contributor": 1, "owner": 2, "admin": 3}
+        req_role = min_role or ("admin" if require_admin else "contributor")
+        if levels.get(token["role"], 0) < levels.get(req_role, 1):
+            self._send_error_json(f"{req_role.capitalize()} privileges required", HTTPStatus.FORBIDDEN)
             return None
         return token
 
@@ -340,7 +342,7 @@ class FamilyRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/admin/people":
-            token = self._require_auth(query, require_admin=True)
+            token = self._require_auth(query, min_role="owner")
             if not token:
                 return
             try:
@@ -403,7 +405,7 @@ class FamilyRequestHandler(BaseHTTPRequestHandler):
 
         m_person = re.match(r"^/api/admin/people/(\d+)$", path)
         if m_person:
-            token = self._require_auth(query, require_admin=True)
+            token = self._require_auth(query, min_role="owner")
             if not token:
                 return
             person_id = int(m_person.group(1))
@@ -446,7 +448,12 @@ class FamilyRequestHandler(BaseHTTPRequestHandler):
             tok_id = int(m_tok.group(1))
             is_active = body.get("is_active") if "is_active" in body else None
             label = body.get("label") if "label" in body else None
-            updated = self.server.db.update_token(tok_id, is_active=is_active, label=label)
+            role = body.get("role") if "role" in body else None
+            try:
+                updated = self.server.db.update_token(tok_id, is_active=is_active, label=label, role=role)
+            except ValueError as e:
+                self._send_error_json(str(e), HTTPStatus.BAD_REQUEST)
+                return
             if not updated:
                 self._send_error_json("Token not found", HTTPStatus.NOT_FOUND)
                 return
@@ -462,7 +469,7 @@ class FamilyRequestHandler(BaseHTTPRequestHandler):
 
         m_person = re.match(r"^/api/admin/people/(\d+)$", path)
         if m_person:
-            token = self._require_auth(query, require_admin=True)
+            token = self._require_auth(query, min_role="owner")
             if not token:
                 return
             deleted = self.server.db.delete_person(int(m_person.group(1)))
@@ -474,7 +481,7 @@ class FamilyRequestHandler(BaseHTTPRequestHandler):
 
         m_rel = re.match(r"^/api/admin/relationships/(\d+)$", path)
         if m_rel:
-            token = self._require_auth(query, require_admin=True)
+            token = self._require_auth(query, min_role="owner")
             if not token:
                 return
             deleted = self.server.db.delete_relationship(int(m_rel.group(1)))

@@ -115,6 +115,10 @@
     renderSessionUI();
   }
 
+  function canDirectEdit() {
+    return state.session.authenticated && (state.session.role === "admin" || state.session.role === "owner");
+  }
+
   function renderSessionUI() {
     const authBtn = document.getElementById("auth-btn");
     const sessionPill = document.getElementById("session-pill");
@@ -124,21 +128,27 @@
     const tabAdmin = document.getElementById("tab-admin");
     const fab = document.getElementById("fab-add-btn");
 
+    const roleNames = { contributor: "Contributor", owner: "Full Owner", admin: "Admin" };
+
     if (state.session.authenticated) {
       authBtn.classList.add("hidden");
       sessionPill.classList.remove("hidden");
-      roleBadge.textContent = state.session.role;
-      roleBadge.className = `role-badge ${state.session.role === "admin" ? "admin" : ""}`;
+      roleBadge.textContent = roleNames[state.session.role] || state.session.role;
+      roleBadge.className = `role-badge ${state.session.role}`;
       sessionLabel.textContent = state.session.label;
       tabContrib.classList.remove("hidden");
       fab.classList.remove("hidden");
 
       if (state.session.role === "admin") {
         tabAdmin.classList.remove("hidden");
+      } else {
+        tabAdmin.classList.add("hidden");
+      }
+
+      if (canDirectEdit()) {
         tabContrib.textContent = "Add / Edit Member";
         fab.textContent = "+ Add Member";
       } else {
-        tabAdmin.classList.add("hidden");
         tabContrib.textContent = "Suggest Addition";
         fab.textContent = "+ Suggest Member";
       }
@@ -343,7 +353,7 @@
 
     let actionButtons = "";
     if (state.session.authenticated) {
-      if (state.session.role === "admin") {
+      if (canDirectEdit()) {
         actionButtons = `
           <div class="profile-actions">
             <button class="btn btn-primary btn-sm" id="prof-edit-btn">Edit Profile</button>
@@ -397,7 +407,7 @@
       editBtn.addEventListener("click", () => {
         closeProfile();
         openMemberForm({
-          mode: state.session.role === "admin" ? "admin-edit" : "suggest-edit",
+          mode: canDirectEdit() ? "admin-edit" : "suggest-edit",
           person: p,
         });
       });
@@ -408,7 +418,7 @@
       addRelBtn.addEventListener("click", () => {
         closeProfile();
         openMemberForm({
-          mode: state.session.role === "admin" ? "admin-add" : "suggest-add",
+          mode: canDirectEdit() ? "admin-add" : "suggest-add",
           relatedPersonId: p.id,
         });
       });
@@ -590,7 +600,7 @@
 
     if (mode === "admin-add") {
       titleEl.textContent = "Add a Family Member (Direct)";
-      subEl.textContent = "As admin, this member will be published immediately to the live tree.";
+      subEl.textContent = "This member will be published immediately to the live tree.";
       submitBtn.textContent = "Publish to Tree";
     } else if (mode === "admin-edit") {
       titleEl.textContent = `Edit ${person.full_name}`;
@@ -655,7 +665,7 @@
         const view = tab.dataset.view;
         if (view === "contribute") {
           openMemberForm({
-            mode: state.session.role === "admin" ? "admin-add" : "suggest-add",
+            mode: canDirectEdit() ? "admin-add" : "suggest-add",
           });
         } else {
           switchView(view);
@@ -666,7 +676,7 @@
     // FAB
     document.getElementById("fab-add-btn").addEventListener("click", () => {
       openMemberForm({
-        mode: state.session.role === "admin" ? "admin-add" : "suggest-add",
+        mode: canDirectEdit() ? "admin-add" : "suggest-add",
       });
     });
 
