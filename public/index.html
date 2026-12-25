@@ -308,6 +308,23 @@
 
           <!-- Admin: Site Settings & Export -->
           <div id="admin-tab-settings" class="admin-section">
+            <div class="card" style="margin-bottom: 18px;">
+              <div class="section-bar" style="margin-bottom: 10px;">
+                <div>
+                  <h3>Visitor Stats</h3>
+                  <p class="muted">Anonymous unique visitor counts stored in your Supabase database.</p>
+                </div>
+                <button id="refresh-stats-btn" class="btn btn-outline btn-sm">Refresh</button>
+              </div>
+              <div id="visitor-stats-grid" class="stats-grid">
+                <div class="stat-tile"><div class="stat-value" id="stat-unique-all">–</div><div class="stat-label">Unique Visitors (All Time)</div></div>
+                <div class="stat-tile"><div class="stat-value" id="stat-unique-7d">–</div><div class="stat-label">Unique (Last 7 Days)</div></div>
+                <div class="stat-tile"><div class="stat-value" id="stat-unique-30d">–</div><div class="stat-label">Unique (Last 30 Days)</div></div>
+                <div class="stat-tile"><div class="stat-value" id="stat-total-views">–</div><div class="stat-label">Total Page Views</div></div>
+              </div>
+              <p id="stat-device-breakdown" class="muted" style="margin-top: 10px;"></p>
+            </div>
+
             <div class="settings-grid">
               <div class="card">
                 <h3>Archive Title &amp; Subtitle</h3>

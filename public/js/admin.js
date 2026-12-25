@@ -25,6 +25,7 @@ window.FamilyAdmin = (() => {
         });
         if (target === "tokens") loadTokens();
         if (target === "queue") loadQueue();
+        if (target === "settings") loadStats();
       });
     });
 
@@ -63,6 +64,12 @@ window.FamilyAdmin = (() => {
         ctx.showToast(err.message, true);
       }
     });
+
+    // Refresh visitor stats button
+    const refreshStatsBtn = document.getElementById("refresh-stats-btn");
+    if (refreshStatsBtn) {
+      refreshStatsBtn.addEventListener("click", loadStats);
+    }
 
     // Export buttons (works on both GitHub Pages + Supabase and local server)
     document.getElementById("export-json-btn").addEventListener("click", () => {
@@ -383,9 +390,24 @@ window.FamilyAdmin = (() => {
     }
   }
 
+  async function loadStats() {
+    try {
+      const s = await window.FamilyAPI.getVisitorStats();
+      document.getElementById("stat-unique-all").textContent = String(s.unique_all_time ?? 0);
+      document.getElementById("stat-unique-7d").textContent = String(s.unique_7d ?? 0);
+      document.getElementById("stat-unique-30d").textContent = String(s.unique_30d ?? 0);
+      document.getElementById("stat-total-views").textContent = String(s.total_views ?? 0);
+      document.getElementById("stat-device-breakdown").textContent =
+        `By device: ${s.mobile_visitors ?? 0} mobile · ${s.desktop_visitors ?? 0} desktop`;
+    } catch (err) {
+      document.getElementById("stat-device-breakdown").textContent = err.message;
+    }
+  }
+
   return {
     init,
     loadQueue,
     loadTokens,
+    loadStats,
   };
 })();

@@ -364,5 +364,31 @@ window.FamilyAPI = (() => {
       }
       return sbRpc("admin_reset_tree", { p_token: getToken() });
     },
+
+    async recordVisit(visitorId, deviceType) {
+      if (!isSupabaseMode()) return;
+      try {
+        await sbRpc("record_visit", {
+          p_visitor_id: visitorId,
+          p_device_type: deviceType,
+        });
+      } catch {
+        // Never disrupt user experience if analytics ping fails
+      }
+    },
+
+    async getVisitorStats() {
+      if (!isSupabaseMode()) {
+        return {
+          unique_all_time: 0,
+          unique_7d: 0,
+          unique_30d: 0,
+          total_views: 0,
+          mobile_visitors: 0,
+          desktop_visitors: 0,
+        };
+      }
+      return sbRpc("admin_get_visitor_stats", { p_token: getToken() });
+    },
   };
 })();

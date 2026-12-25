@@ -910,6 +910,22 @@
     await refreshSession();
     await refreshAll();
     window.FamilyTreeView.fitToView();
+
+    // Record anonymous visit in background (privacy-friendly, no cookies)
+    try {
+      const VISITOR_KEY = "family_archive_visitor_id";
+      let vid = localStorage.getItem(VISITOR_KEY);
+      if (!vid) {
+        vid = (crypto && crypto.randomUUID)
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+        localStorage.setItem(VISITOR_KEY, vid);
+      }
+      const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+      window.FamilyAPI.recordVisit(vid, isMobile ? "mobile" : "desktop");
+    } catch {
+      // Ignore storage restrictions
+    }
   }
 
   document.addEventListener("DOMContentLoaded", bootstrap);
