@@ -233,12 +233,12 @@
     const maleRoots = roots.filter((p) => (p.gender || "").toLowerCase() === "male");
     const pool = maleRoots.length ? maleRoots : roots;
     pool.sort((a, b) => {
-      const ya = a.birth_year ? parseInt(a.birth_year, 10) : 9999;
-      const yb = b.birth_year ? parseInt(b.birth_year, 10) : 9999;
-      if (!isNaN(ya) && !isNaN(yb) && ya !== yb) return ya - yb;
       const da = countDesc(a.id);
       const db = countDesc(b.id);
       if (da !== db) return db - da;
+      const ya = a.birth_year ? parseInt(a.birth_year, 10) : 9999;
+      const yb = b.birth_year ? parseInt(b.birth_year, 10) : 9999;
+      if (!isNaN(ya) && !isNaN(yb) && ya !== yb) return ya - yb;
       return a.id - b.id;
     });
     return pool[0] || null;
@@ -298,17 +298,18 @@
       return { people: state.people, relationships: state.relationships };
     }
 
-    // 1. Walk UP from sideParentId to collect all bloodline ancestors on that side
+    // 1. Walk UP from sideParentId following ONLY the paternal ancestor line (never pulling in wives' parents)
     const ancestors = new Set([sideParentId]);
-    const upQueue = [sideParentId];
-    while (upQueue.length) {
-      const cur = upQueue.shift();
-      for (const pid of parentsOf.get(cur) || []) {
-        if (!ancestors.has(pid)) {
-          ancestors.add(pid);
-          upQueue.push(pid);
-        }
-      }
+    let curUp = sideParentId;
+    while (curUp) {
+      const curParents = parentsOf.get(curUp) || [];
+      if (!curParents.length) break;
+      const nextFather =
+        curParents.find((id) => (byId.get(id)?.gender || "").toLowerCase() === "male") ||
+        curParents[0];
+      if (!nextFather || ancestors.has(nextFather)) break;
+      ancestors.add(nextFather);
+      curUp = nextFather;
     }
 
     // 2. Walk DOWN through all descendants of those ancestors + focused person
