@@ -353,6 +353,8 @@ begin
       updated_at = now()
     where id = v_sub.target_person_id
     returning * into v_person;
+
+    perform private._apply_link(v_sub.target_person_id, v_payload);
   end if;
 
   update public.submissions
@@ -466,6 +468,7 @@ begin
     raise exception 'Person not found';
   end if;
 
+  perform private._apply_link(p_person_id, p_data);
   return jsonb_build_object('person', to_jsonb(v_person));
 end;
 $$;
@@ -481,6 +484,21 @@ declare
 begin
   v_tok := private._check_token(p_token, true);
   delete from public.people where id = p_person_id;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+create or replace function public.admin_delete_relationship(p_token text, p_rel_id bigint)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_tok public.tokens;
+begin
+  v_tok := private._check_token(p_token, true);
+  delete from public.relationships where id = p_rel_id;
   return jsonb_build_object('ok', true);
 end;
 $$;
@@ -630,6 +648,7 @@ grant execute on function public.reject_submission(text, bigint, text) to anon, 
 grant execute on function public.admin_create_person(text, jsonb) to anon, authenticated;
 grant execute on function public.admin_update_person(text, bigint, jsonb) to anon, authenticated;
 grant execute on function public.admin_delete_person(text, bigint) to anon, authenticated;
+grant execute on function public.admin_delete_relationship(text, bigint) to anon, authenticated;
 grant execute on function public.admin_list_tokens(text) to anon, authenticated;
 grant execute on function public.admin_create_token(text, text, text, text) to anon, authenticated;
 grant execute on function public.admin_update_token(text, bigint, boolean, text) to anon, authenticated;

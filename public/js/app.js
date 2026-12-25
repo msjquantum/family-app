@@ -454,10 +454,11 @@
   // ------------------------------------------------------------------
   // Contributor & Admin Member Form
   // ------------------------------------------------------------------
-  function populateRelativeSelects() {
+  function populateRelativeSelects(excludeId = null) {
     const relPerson = document.getElementById("f-rel-person");
     const secondParent = document.getElementById("f-second-parent");
     const options = state.people
+      .filter((p) => p.id !== excludeId)
       .map(
         (p) =>
           `<option value="${p.id}">${escapeHtml(p.full_name)}${p.birth_year ? ` (${escapeHtml(p.birth_year)})` : ""}</option>`
@@ -465,6 +466,67 @@
       .join("");
     relPerson.innerHTML = `<option value="">Select existing relative…</option>${options}`;
     secondParent.innerHTML = `<option value="">None / Unknown</option>${options}`;
+  }
+
+  function renderExistingConnections(personId, canUnlink) {
+    const wrap = document.getElementById("existing-connections-wrap");
+    const listEl = document.getElementById("existing-connections-list");
+    if (!personId) {
+      wrap.classList.add("hidden");
+      listEl.innerHTML = "";
+      return;
+    }
+
+    const items = [];
+    for (const r of state.relationships) {
+      if (r.type === "parent_child") {
+        if (r.person2_id === personId) {
+          const par = getPersonById(r.person1_id);
+          if (par) items.push({ relId: r.id, label: `Parent: ${par.full_name}` });
+        } else if (r.person1_id === personId) {
+          const ch = getPersonById(r.person2_id);
+          if (ch) items.push({ relId: r.id, label: `Child: ${ch.full_name}` });
+        }
+      } else if (r.type === "spouse") {
+        if (r.person1_id === personId || r.person2_id === personId) {
+          const sp = getPersonById(r.person1_id === personId ? r.person2_id : r.person1_id);
+          if (sp) items.push({ relId: r.id, label: `Spouse: ${sp.full_name}` });
+        }
+      }
+    }
+
+    wrap.classList.remove("hidden");
+    if (!items.length) {
+      listEl.innerHTML = `<span class="muted">Not linked to anyone yet.</span>`;
+      return;
+    }
+
+    listEl.innerHTML = items
+      .map(
+        (item) => `
+        <span class="conn-chip">
+          ${escapeHtml(item.label)}
+          ${canUnlink ? `<button type="button" class="conn-remove-btn" data-rel-id="${item.relId}" title="Remove connection">×</button>` : ""}
+        </span>
+      `
+      )
+      .join("");
+
+    if (canUnlink) {
+      listEl.querySelectorAll(".conn-remove-btn").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const relId = Number(btn.dataset.relId);
+          try {
+            await window.FamilyAPI.deleteRelationship(relId);
+            showToast("Connection removed");
+            await refreshAll();
+            renderExistingConnections(personId, true);
+          } catch (err) {
+            showToast(err.message, true);
+          }
+        });
+      });
+    }
   }
 
   function openMemberForm({ mode = "suggest-add", person = null, relatedPersonId = null } = {}) {
@@ -492,7 +554,13 @@
     const isEdit = mode === "suggest-edit" || mode === "admin-edit";
     const isAdmin = mode === "admin-add" || mode === "admin-edit";
 
-    document.getElementById("relationship-link-section").classList.toggle("hidden", isEdit);
+    populateRelativeSelects(person ? person.id : null);
+    document.getElementById("relationship-link-section").classList.remove("hidden");
+    document.getElementById("link-section-heading").textContent = isEdit
+      ? "Add a connection to the tree (optional)"
+      : "How are they connected to the tree?";
+    renderExistingConnections(isEdit && person ? person.id : null, mode === "admin-edit");
+
     const relTypeEl = document.getElementById("f-rel-type");
     const relPersonEl = document.getElementById("f-rel-person");
     const secondWrap = document.getElementById("second-parent-wrap");
@@ -741,15 +809,13 @@
         photo_url: document.getElementById("form-photo-url").value.trim(),
       };
 
-      if (mode === "suggest-add" || mode === "admin-add") {
-        payload.relation_type = document.getElementById("f-rel-type").value;
-        payload.related_person_id = document.getElementById("f-rel-person").value
-          ? Number(document.getElementById("f-rel-person").value)
-          : null;
-        payload.second_parent_id = document.getElementById("f-second-parent").value
-          ? Number(document.getElementById("f-second-parent").value)
-          : null;
-      }
+      payload.relation_type = document.getElementById("f-rel-type").value;
+      payload.related_person_id = document.getElementById("f-rel-person").value
+        ? Number(document.getElementById("f-rel-person").value)
+        : null;
+      payload.second_parent_id = document.getElementById("f-second-parent").value
+        ? Number(document.getElementById("f-second-parent").value)
+        : null;
 
       try {
         if (mode === "admin-add") {

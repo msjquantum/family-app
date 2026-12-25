@@ -194,9 +194,13 @@
                 <input type="text" id="f-birthplace" placeholder="e.g. Jaipur, Rajasthan" />
               </div>
 
-              <!-- Relationship Linking (only when adding a new person) -->
+              <!-- Relationship Linking (works for both new and existing members) -->
               <div id="relationship-link-section" class="form-row full link-box">
-                <h4>How are they connected to the tree?</h4>
+                <div id="existing-connections-wrap" class="hidden" style="margin-bottom: 12px;">
+                  <h4>Current Connections</h4>
+                  <div id="existing-connections-list" class="rel-chips"></div>
+                </div>
+                <h4 id="link-section-heading">How are they connected to the tree?</h4>
                 <div class="link-grid">
                   <select id="f-rel-type">
                     <option value="">Standalone / Link later</option>

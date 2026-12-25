@@ -1187,6 +1187,38 @@ input:focus, select:focus, textarea:focus {
   background: var(--surface-alt);
 }
 
+.conn-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 0.8rem;
+  color: var(--text);
+}
+
+.conn-remove-btn {
+  border: none;
+  background: var(--danger-soft);
+  color: var(--danger);
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  font-size: 0.85rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.conn-remove-btn:hover {
+  background: var(--danger);
+  color: #fff;
+}
+
 .profile-actions {
   margin-top: 22px;
   padding-top: 16px;

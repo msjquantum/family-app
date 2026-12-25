@@ -284,6 +284,13 @@ window.FamilyAPI = (() => {
       return sbRpc("admin_delete_person", { p_token: getToken(), p_person_id: id });
     },
 
+    async deleteRelationship(id) {
+      if (!isSupabaseMode()) {
+        return localRequest(`/api/admin/relationships/${id}`, { method: "DELETE" });
+      }
+      return sbRpc("admin_delete_relationship", { p_token: getToken(), p_rel_id: id });
+    },
+
     async listTokens() {
       if (!isSupabaseMode()) return localRequest("/api/admin/tokens");
       return sbRpc("admin_list_tokens", { p_token: getToken() });

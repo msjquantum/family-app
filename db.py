@@ -506,6 +506,7 @@ class FamilyDB:
                     person_id,
                 ),
             )
+            self._apply_optional_link(conn, person_id, data)
             row = conn.execute("SELECT * FROM people WHERE id = ?", (person_id,)).fetchone()
             return dict(row)
 
@@ -711,6 +712,7 @@ class FamilyDB:
                         target_id,
                     ),
                 )
+                self._apply_optional_link(conn, target_id, payload)
                 result_person = dict(
                     conn.execute("SELECT * FROM people WHERE id = ?", (target_id,)).fetchone()
                 )
