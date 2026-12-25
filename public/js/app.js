@@ -471,7 +471,8 @@
     const secondWrap = document.getElementById("second-parent-wrap");
 
     if (relatedPersonId && !isEdit) {
-      relTypeEl.value = "child_of";
+      relTypeEl.value = "son_of";
+      document.getElementById("f-gender").value = "male";
       relPersonEl.disabled = false;
       relPersonEl.value = String(relatedPersonId);
       secondWrap.classList.remove("hidden");
