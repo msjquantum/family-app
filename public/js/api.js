@@ -21,14 +21,14 @@ window.FamilyAPI = (() => {
 
   function sbHeaders(extra = {}) {
     const key = cfg().supabaseAnonKey.trim();
-    return Object.assign(
-      {
-        apikey: key,
-        Authorization: `Bearer ${key}`,
-        "Content-Type": "application/json",
-      },
-      extra
-    );
+    const base = {
+      apikey: key,
+      "Content-Type": "application/json",
+    };
+    if (key.startsWith("eyJ")) {
+      base.Authorization = `Bearer ${key}`;
+    }
+    return Object.assign(base, extra);
   }
 
   function getToken() {
@@ -181,13 +181,16 @@ window.FamilyAPI = (() => {
       const fileName = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${ext}`;
       const uploadUrl = `${sbBase()}/storage/v1/object/family-photos/${fileName}`;
       const key = cfg().supabaseAnonKey.trim();
+      const uploadHeaders = {
+        apikey: key,
+        "Content-Type": mime,
+      };
+      if (key.startsWith("eyJ")) {
+        uploadHeaders.Authorization = `Bearer ${key}`;
+      }
       const resp = await fetch(uploadUrl, {
         method: "POST",
-        headers: {
-          apikey: key,
-          Authorization: `Bearer ${key}`,
-          "Content-Type": mime,
-        },
+        headers: uploadHeaders,
         body: blob,
       });
       if (!resp.ok) {

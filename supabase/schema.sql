@@ -63,6 +63,8 @@ alter table public.relationships enable row level security;
 alter table public.tokens enable row level security;
 alter table public.submissions enable row level security;
 
+grant select on public.settings, public.people, public.relationships to anon, authenticated;
+
 drop policy if exists "Public read settings" on public.settings;
 create policy "Public read settings" on public.settings for select to anon, authenticated using (true);
 
@@ -99,8 +101,10 @@ create policy "Upload family photos"
 on storage.objects for insert to anon, authenticated
 with check (bucket_id = 'family-photos');
 
--- 4. Helper: Internal Token Lookup
-create or replace function public._check_token(p_token text, p_require_admin boolean default false)
+-- 4. Private Schema for Internal Helpers (not exposed via Data API)
+create schema if not exists private;
+revoke all on schema private from public, anon, authenticated;
+create or replace function private._check_token(p_token text, p_require_admin boolean default false)
 returns public.tokens
 language plpgsql
 security definer
@@ -131,7 +135,7 @@ end;
 $$;
 
 -- Helper: Apply optional relationship link when adding a person
-create or replace function public._apply_link(p_new_id bigint, p_data jsonb)
+create or replace function private._apply_link(p_new_id bigint, p_data jsonb)
 returns void
 language plpgsql
 security definer
@@ -226,7 +230,7 @@ declare
   v_tok public.tokens;
   v_rows jsonb;
 begin
-  v_tok := public._check_token(p_token, false);
+  v_tok := private._check_token(p_token, false);
 
   select coalesce(jsonb_agg(to_jsonb(s) order by (case s.status when 'pending' then 0 else 1 end), s.id desc), '[]'::jsonb)
   into v_rows
@@ -253,7 +257,7 @@ declare
   v_tok public.tokens;
   v_sub public.submissions;
 begin
-  v_tok := public._check_token(p_token, false);
+  v_tok := private._check_token(p_token, false);
 
   if p_action not in ('add_person', 'edit_person') then
     raise exception 'Invalid action';
@@ -294,7 +298,7 @@ declare
   v_is_living integer;
   v_death text;
 begin
-  v_tok := public._check_token(p_token, true);
+  v_tok := private._check_token(p_token, true);
 
   select * into v_sub from public.submissions where id = p_submission_id;
   if not found then
@@ -326,7 +330,7 @@ begin
     )
     returning * into v_person;
 
-    perform public._apply_link(v_person.id, v_payload);
+    perform private._apply_link(v_person.id, v_payload);
   elsif v_sub.action = 'edit_person' then
     update public.people
     set
@@ -368,7 +372,7 @@ declare
   v_tok public.tokens;
   v_sub public.submissions;
 begin
-  v_tok := public._check_token(p_token, true);
+  v_tok := private._check_token(p_token, true);
 
   update public.submissions
   set status = 'rejected', admin_note = coalesce(btrim(p_admin_note), ''), reviewed_at = now()
@@ -395,7 +399,7 @@ declare
   v_death text := coalesce(btrim(p_data->>'death_year'), '');
   v_is_living integer := case when v_death <> '' then 0 when coalesce(p_data->>'is_living', '0') in ('1', 'true') then 1 else 0 end;
 begin
-  v_tok := public._check_token(p_token, true);
+  v_tok := private._check_token(p_token, true);
   if coalesce(btrim(p_data->>'full_name'), '') = '' then
     raise exception 'Full name is required';
   end if;
@@ -417,7 +421,7 @@ begin
   )
   returning * into v_person;
 
-  perform public._apply_link(v_person.id, p_data);
+  perform private._apply_link(v_person.id, p_data);
   return jsonb_build_object('person', to_jsonb(v_person));
 end;
 $$;
@@ -434,7 +438,7 @@ declare
   v_death text := coalesce(btrim(p_data->>'death_year'), '');
   v_is_living integer := case when v_death <> '' then 0 when coalesce(p_data->>'is_living', '0') in ('1', 'true') then 1 else 0 end;
 begin
-  v_tok := public._check_token(p_token, true);
+  v_tok := private._check_token(p_token, true);
 
   update public.people
   set
@@ -469,7 +473,7 @@ as $$
 declare
   v_tok public.tokens;
 begin
-  v_tok := public._check_token(p_token, true);
+  v_tok := private._check_token(p_token, true);
   delete from public.people where id = p_person_id;
   return jsonb_build_object('ok', true);
 end;
@@ -485,7 +489,7 @@ declare
   v_tok public.tokens;
   v_rows jsonb;
 begin
-  v_tok := public._check_token(p_token, true);
+  v_tok := private._check_token(p_token, true);
   select coalesce(jsonb_agg(to_jsonb(t) order by (case t.role when 'admin' then 0 else 1 end), t.id desc), '[]'::jsonb)
   into v_rows
   from public.tokens t;
@@ -510,7 +514,7 @@ declare
   v_prefix text;
   v_code text;
 begin
-  v_tok := public._check_token(p_token, true);
+  v_tok := private._check_token(p_token, true);
   if coalesce(btrim(p_label), '') = '' then
     raise exception 'Token label is required';
   end if;
@@ -548,7 +552,7 @@ declare
   v_tok public.tokens;
   v_updated public.tokens;
 begin
-  v_tok := public._check_token(p_token, true);
+  v_tok := private._check_token(p_token, true);
 
   update public.tokens
   set
@@ -579,7 +583,7 @@ declare
   v_tok public.tokens;
   v_settings jsonb;
 begin
-  v_tok := public._check_token(p_token, true);
+  v_tok := private._check_token(p_token, true);
 
   insert into public.settings (key, value)
   values ('site_title', btrim(p_site_title))
@@ -603,7 +607,7 @@ as $$
 declare
   v_tok public.tokens;
 begin
-  v_tok := public._check_token(p_token, true);
+  v_tok := private._check_token(p_token, true);
   delete from public.submissions;
   delete from public.relationships;
   delete from public.people;
