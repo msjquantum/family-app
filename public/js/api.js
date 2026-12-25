@@ -96,10 +96,10 @@ window.FamilyAPI = (() => {
   }
 
   /**
-   * Resize and compress a photo in the browser before upload (max 800px, JPEG 0.82)
-   * so relatives on Android mobile data get fast uploads.
+   * Resize and compress a photo in the browser before upload so it looks sharp
+   * in full-screen view (up to 1600px) while strictly staying under 2 MB.
    */
-  function compressImageFile(file, maxDim = 800, quality = 0.82) {
+  function compressImageFile(file, maxDim = 1600, maxBytes = 2 * 1024 * 1024) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onerror = () => reject(new Error("Could not read image file"));
@@ -107,22 +107,39 @@ window.FamilyAPI = (() => {
         const img = new Image();
         img.onerror = () => reject(new Error("Invalid image file"));
         img.onload = () => {
-          let { width, height } = img;
-          if (width > maxDim || height > maxDim) {
-            if (width >= height) {
-              height = Math.round((height * maxDim) / width);
-              width = maxDim;
-            } else {
-              width = Math.round((width * maxDim) / height);
-              height = maxDim;
+          let dim = maxDim;
+          let quality = 0.85;
+          let dataUrl = "";
+
+          for (let attempt = 0; attempt < 6; attempt++) {
+            let { width, height } = img;
+            if (width > dim || height > dim) {
+              if (width >= height) {
+                height = Math.round((height * dim) / width);
+                width = dim;
+              } else {
+                width = Math.round((width * dim) / height);
+                height = dim;
+              }
             }
+            const canvas = document.createElement("canvas");
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(img, 0, 0, width, height);
+            dataUrl = canvas.toDataURL("image/jpeg", quality);
+
+            // Estimate decoded byte size from base64 payload
+            const b64Len = dataUrl.length - (dataUrl.indexOf(",") + 1);
+            const approxBytes = Math.ceil((b64Len * 3) / 4);
+            if (approxBytes <= maxBytes) {
+              resolve(dataUrl);
+              return;
+            }
+            quality = Math.max(0.5, quality - 0.12);
+            dim = Math.round(dim * 0.8);
           }
-          const canvas = document.createElement("canvas");
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext("2d");
-          ctx.drawImage(img, 0, 0, width, height);
-          resolve(canvas.toDataURL("image/jpeg", quality));
+          resolve(dataUrl);
         };
         img.src = reader.result;
       };

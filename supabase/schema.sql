@@ -77,18 +77,18 @@ create policy "Public read relationships" on public.relationships for select to 
 -- Note: public.tokens and public.submissions intentionally have NO direct SELECT/INSERT/UPDATE/DELETE
 -- policies for anon. All access goes through SECURITY DEFINER RPC functions below.
 
--- 3. Storage Bucket for Member Photos (5 MB max, JPEG/PNG/WebP only)
+-- 3. Storage Bucket for Member Photos (2 MB max, JPEG/PNG/WebP only)
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
   'family-photos',
   'family-photos',
   true,
-  5242880,
+  2097152,
   array['image/jpeg', 'image/png', 'image/webp']
 )
 on conflict (id) do update set
   public = true,
-  file_size_limit = 5242880,
+  file_size_limit = 2097152,
   allowed_mime_types = array['image/jpeg', 'image/png', 'image/webp'];
 
 drop policy if exists "Public view family photos" on storage.objects;

@@ -16,7 +16,7 @@ from db import BASE_DIR, UPLOADS_DIR, FamilyDB
 from gedcom import export_gedcom
 
 PUBLIC_DIR = BASE_DIR / "public"
-MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
+MAX_UPLOAD_BYTES = 2 * 1024 * 1024  # 2 MB
 
 ALLOWED_IMAGE_TYPES = {
     "image/jpeg": ".jpg",
