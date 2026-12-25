@@ -489,33 +489,45 @@ window.FamilyTreeView = (() => {
       );
     }
 
-    // 2. Bold Forest-Green Parent Trunk + Shared Sibling Bus Bar (uniting brothers & sisters)
+    // 2. Parent -> Child (Forest Green) & Sibling Bar (Thicker Royal Blue)
     for (const sg of layout.siblingGroups) {
       const { parentCenterX, trunkStartY, busY, children } = sg;
-      // Vertical trunk from parents to bus bar
+      // Vertical parent trunk down to busY (Forest Green)
       svgParts.push(
-        `<line x1="${parentCenterX}" y1="${trunkStartY}" x2="${parentCenterX}" y2="${busY}" stroke="#2E5E4E" stroke-width="3.4" stroke-linecap="round" />`
+        `<line x1="${parentCenterX}" y1="${trunkStartY}" x2="${parentCenterX}" y2="${busY}" stroke="#2E5E4E" stroke-width="3" stroke-linecap="round" />`
       );
 
       if (children.length === 1) {
         const ch = children[0];
         svgParts.push(
-          `<path d="M ${parentCenterX} ${busY} L ${ch.x} ${busY} L ${ch.x} ${ch.y}" fill="none" stroke="#2E5E4E" stroke-width="3" stroke-linejoin="round" />`
+          `<path d="M ${parentCenterX} ${busY} L ${ch.x} ${busY} L ${ch.x} ${ch.y}" fill="none" stroke="#2E5E4E" stroke-width="2.8" stroke-linejoin="round" />`
         );
       } else if (children.length > 1) {
-        const minX = Math.min(parentCenterX, ...children.map((c) => c.x));
-        const maxX = Math.max(parentCenterX, ...children.map((c) => c.x));
-        // Thick horizontal sibling bus bar clearly grouping all brothers & sisters
-        svgParts.push(
-          `<line x1="${minX}" y1="${busY}" x2="${maxX}" y2="${busY}" stroke="#2E5E4E" stroke-width="3.6" stroke-linecap="round" />`
-        );
-        // Clean drops to each sibling
+        // Parent -> Child vertical drops into each child (Forest Green)
         for (const ch of children) {
           svgParts.push(
-            `<line x1="${ch.x}" y1="${busY}" x2="${ch.x}" y2="${ch.y}" stroke="#2E5E4E" stroke-width="2.6" />`
+            `<line x1="${ch.x}" y1="${busY}" x2="${ch.x}" y2="${ch.y}" stroke="#2E5E4E" stroke-width="2.8" />`
           );
+        }
+        // Horizontal Sibling Bus Bar uniting brothers & sisters (Thicker Royal Blue)
+        const minX = Math.min(...children.map((c) => c.x));
+        const maxX = Math.max(...children.map((c) => c.x));
+        // If parentCenterX lies outside [minX, maxX], bridge to it in green first
+        if (parentCenterX < minX) {
           svgParts.push(
-            `<circle cx="${ch.x}" cy="${busY}" r="3.2" fill="#2E5E4E" />`
+            `<line x1="${parentCenterX}" y1="${busY}" x2="${minX}" y2="${busY}" stroke="#2E5E4E" stroke-width="2.8" />`
+          );
+        } else if (parentCenterX > maxX) {
+          svgParts.push(
+            `<line x1="${maxX}" y1="${busY}" x2="${parentCenterX}" y2="${busY}" stroke="#2E5E4E" stroke-width="2.8" />`
+          );
+        }
+        svgParts.push(
+          `<line x1="${minX}" y1="${busY}" x2="${maxX}" y2="${busY}" stroke="#2B5B84" stroke-width="4.2" stroke-linecap="round" />`
+        );
+        for (const ch of children) {
+          svgParts.push(
+            `<circle cx="${ch.x}" cy="${busY}" r="3.6" fill="#2B5B84" />`
           );
         }
       }

@@ -518,8 +518,13 @@ html, body {
 }
 
 .legend-blood {
-  height: 4px;
+  height: 3px;
   background: #2E5E4E;
+}
+
+.legend-sibling {
+  height: 4.5px;
+  background: #2B5B84;
 }
 
 .legend-spouse {
