@@ -79,14 +79,15 @@
 
           <!-- Floating Tree Controls -->
           <div class="tree-controls">
-            <button id="zoom-in-btn" class="icon-btn" title="Zoom in">+</button>
-            <button id="zoom-out-btn" class="icon-btn" title="Zoom out">−</button>
+            <button id="zoom-in-btn" class="icon-btn desktop-only-ctrl" title="Zoom in">+</button>
+            <button id="zoom-out-btn" class="icon-btn desktop-only-ctrl" title="Zoom out">−</button>
             <button id="zoom-fit-btn" class="icon-btn" title="Fit entire tree">⊡</button>
             <button id="expand-all-btn" class="icon-btn" title="Expand all branches" style="font-size:0.85rem;">⤢</button>
+            <button id="legend-toggle-btn" class="icon-btn" title="Show connection legend" style="font-size:0.88rem;">?</button>
           </div>
 
-          <!-- Visual Legend -->
-          <div class="tree-legend" aria-label="Tree connection legend">
+          <!-- Visual Legend (auto-hides after 4s; toggleable with ?) -->
+          <div id="tree-legend" class="tree-legend" aria-label="Tree connection legend">
             <span class="legend-item">
               <span class="legend-line legend-blood"></span> Parent → Child
             </span>

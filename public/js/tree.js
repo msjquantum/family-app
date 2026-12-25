@@ -166,6 +166,23 @@ window.FamilyTreeView = (() => {
       });
     }
 
+    // Auto-hide connection legend after 4s; allow toggling anytime via '?'
+    const legendEl = document.getElementById("tree-legend");
+    const legendBtn = document.getElementById("legend-toggle-btn");
+    if (legendEl) {
+      let legendTimer = setTimeout(() => legendEl.classList.add("auto-hidden"), 4000);
+      if (legendBtn) {
+        legendBtn.addEventListener("click", () => {
+          clearTimeout(legendTimer);
+          const willShow = legendEl.classList.contains("auto-hidden");
+          legendEl.classList.toggle("auto-hidden", !willShow);
+          if (willShow) {
+            legendTimer = setTimeout(() => legendEl.classList.add("auto-hidden"), 5000);
+          }
+        });
+      }
+    }
+
     let resizeTimer;
     window.addEventListener("resize", () => {
       clearTimeout(resizeTimer);
