@@ -12,6 +12,7 @@
     editingPersonId: null,
     isUploadingPhoto: false,
     isSubmittingForm: false,
+    photoRemoved: false,
   };
 
   function escapeHtml(str) {
@@ -547,16 +548,20 @@
   function openMemberForm({ mode = "suggest-add", person = null, relatedPersonId = null } = {}) {
     state.formMode = mode;
     state.editingPersonId = person ? Number(person.id) : null;
+    state.photoRemoved = false;
     document.getElementById("form-mode").value = mode;
     document.getElementById("form-target-id").value = person ? String(person.id) : "";
     document.getElementById("form-photo-url").value = person ? person.photo_url || "" : "";
     document.getElementById("form-photo-file").value = "";
 
     const preview = document.getElementById("form-photo-preview");
+    const removePhotoBtn = document.getElementById("form-remove-photo-btn");
     if (person && person.photo_url) {
       preview.innerHTML = `<img src="${escapeHtml(person.photo_url)}" alt="" />`;
+      removePhotoBtn.classList.remove("hidden");
     } else {
       preview.innerHTML = `<span>No photo</span>`;
+      removePhotoBtn.classList.add("hidden");
     }
 
     document.getElementById("f-full-name").value = person ? person.full_name : "";
@@ -808,8 +813,10 @@
         showToast("Uploading photo…");
         const compressed = await window.FamilyAPI.compressImageFile(file);
         const res = await window.FamilyAPI.uploadPhoto(compressed);
+        state.photoRemoved = false;
         document.getElementById("form-photo-url").value = res.photo_url;
         document.getElementById("form-photo-preview").innerHTML = `<img src="${escapeHtml(res.photo_url)}" alt="" />`;
+        document.getElementById("form-remove-photo-btn").classList.remove("hidden");
         showToast("Photo uploaded!");
       } catch (err) {
         showToast(err.message, true);
@@ -818,6 +825,15 @@
         submitBtn.disabled = false;
         submitBtn.textContent = prevLabel;
       }
+    });
+
+    // Remove photo button
+    document.getElementById("form-remove-photo-btn").addEventListener("click", () => {
+      state.photoRemoved = true;
+      document.getElementById("form-photo-url").value = "";
+      document.getElementById("form-photo-file").value = "";
+      document.getElementById("form-photo-preview").innerHTML = `<span>No photo</span>`;
+      document.getElementById("form-remove-photo-btn").classList.add("hidden");
     });
 
     // Cancel button
@@ -859,6 +875,7 @@
         birthplace: document.getElementById("f-birthplace").value.trim(),
         bio: document.getElementById("f-bio").value.trim(),
         photo_url: document.getElementById("form-photo-url").value.trim(),
+        remove_photo: state.photoRemoved,
       };
 
       payload.relation_type = document.getElementById("f-rel-type").value;

@@ -702,8 +702,8 @@ class FamilyDB:
                     "photo_url",
                 ):
                     if key in payload and payload[key] is not None:
-                        # Keep existing photo if edit didn't upload a new one
-                        if key == "photo_url" and payload[key] == "" and existing["photo_url"]:
+                        # Keep existing photo if edit didn't upload a new one unless explicitly removed
+                        if key == "photo_url" and payload[key] == "" and existing["photo_url"] and not payload.get("remove_photo"):
                             continue
                         merged[key] = payload[key]
                 fields = self._clean_person_fields(merged)

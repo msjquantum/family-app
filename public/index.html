@@ -145,7 +145,10 @@
                   <span>No photo</span>
                 </div>
                 <div class="photo-controls">
-                  <label class="btn btn-outline btn-sm" for="form-photo-file">Choose Photo</label>
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                    <label class="btn btn-outline btn-sm" for="form-photo-file">Choose Photo</label>
+                    <button type="button" id="form-remove-photo-btn" class="btn btn-ghost btn-sm danger-text hidden">Remove Photo</button>
+                  </div>
                   <input type="file" id="form-photo-file" accept="image/*" class="hidden" />
                   <p class="hint">Photos are automatically compressed (max 2 MB) for fast mobile upload.</p>
                 </div>
