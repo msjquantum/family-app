@@ -627,15 +627,35 @@
     const relTypeEl = document.getElementById("f-rel-type");
     const relPersonEl = document.getElementById("f-rel-person");
     const secondWrap = document.getElementById("second-parent-wrap");
+    const genderEl = document.getElementById("f-gender");
+
+    const CHILD_REL_TYPES = new Set(["child_of", "son_of", "daughter_of"]);
+    const IMPLIED_GENDER = {
+      son_of: "male",
+      husband_of: "male",
+      father_of: "male",
+      brother_of: "male",
+      daughter_of: "female",
+      wife_of: "female",
+      mother_of: "female",
+      sister_of: "female",
+    };
 
     relTypeEl.addEventListener("change", () => {
       const val = relTypeEl.value;
       relPersonEl.disabled = !val;
-      secondWrap.classList.toggle("hidden", val !== "child_of");
+      secondWrap.classList.toggle("hidden", !CHILD_REL_TYPES.has(val));
+      if (IMPLIED_GENDER[val]) {
+        genderEl.value = IMPLIED_GENDER[val];
+      }
+      if (CHILD_REL_TYPES.has(val) && relPersonEl.value) {
+        const { spouses } = getRelatives(Number(relPersonEl.value));
+        document.getElementById("f-second-parent").value = spouses.length ? String(spouses[0].id) : "";
+      }
     });
 
     relPersonEl.addEventListener("change", () => {
-      if (relTypeEl.value === "child_of" && relPersonEl.value) {
+      if (CHILD_REL_TYPES.has(relTypeEl.value) && relPersonEl.value) {
         const { spouses } = getRelatives(Number(relPersonEl.value));
         document.getElementById("f-second-parent").value = spouses.length ? String(spouses[0].id) : "";
       }

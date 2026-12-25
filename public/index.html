@@ -189,9 +189,26 @@
                 <div class="link-grid">
                   <select id="f-rel-type">
                     <option value="">Standalone / Link later</option>
-                    <option value="child_of">Child of…</option>
-                    <option value="spouse_of">Spouse / Partner of…</option>
-                    <option value="parent_of">Parent of…</option>
+                    <optgroup label="Child">
+                      <option value="son_of">Son of…</option>
+                      <option value="daughter_of">Daughter of…</option>
+                      <option value="child_of">Child of…</option>
+                    </optgroup>
+                    <optgroup label="Spouse / Partner">
+                      <option value="wife_of">Wife of…</option>
+                      <option value="husband_of">Husband of…</option>
+                      <option value="spouse_of">Spouse / Partner of…</option>
+                    </optgroup>
+                    <optgroup label="Parent">
+                      <option value="father_of">Father of…</option>
+                      <option value="mother_of">Mother of…</option>
+                      <option value="parent_of">Parent of…</option>
+                    </optgroup>
+                    <optgroup label="Sibling">
+                      <option value="brother_of">Brother of…</option>
+                      <option value="sister_of">Sister of…</option>
+                      <option value="sibling_of">Sibling of…</option>
+                    </optgroup>
                   </select>
                   <select id="f-rel-person" disabled>
                     <option value="">Select existing relative…</option>

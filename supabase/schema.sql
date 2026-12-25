@@ -159,7 +159,7 @@ begin
     return;
   end if;
 
-  if v_rel_type = 'child_of' then
+  if v_rel_type in ('child_of', 'son_of', 'daughter_of') then
     insert into public.relationships (type, person1_id, person2_id)
     values ('parent_child', v_rel_id, p_new_id)
     on conflict do nothing;
@@ -172,13 +172,19 @@ begin
         on conflict do nothing;
       end if;
     end if;
-  elsif v_rel_type = 'parent_of' then
+  elsif v_rel_type in ('parent_of', 'father_of', 'mother_of') then
     insert into public.relationships (type, person1_id, person2_id)
     values ('parent_child', p_new_id, v_rel_id)
     on conflict do nothing;
-  elsif v_rel_type = 'spouse_of' then
+  elsif v_rel_type in ('spouse_of', 'wife_of', 'husband_of') then
     insert into public.relationships (type, person1_id, person2_id)
     values ('spouse', least(p_new_id, v_rel_id), greatest(p_new_id, v_rel_id))
+    on conflict do nothing;
+  elsif v_rel_type in ('sibling_of', 'brother_of', 'sister_of') then
+    insert into public.relationships (type, person1_id, person2_id)
+    select 'parent_child', r.person1_id, p_new_id
+    from public.relationships r
+    where r.type = 'parent_child' and r.person2_id = v_rel_id
     on conflict do nothing;
   end if;
 end;

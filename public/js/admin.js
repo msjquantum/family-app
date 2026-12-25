@@ -168,12 +168,26 @@ window.FamilyAdmin = (() => {
     const p1 = ctx.getPersonById(Number(payload.related_person_id));
     const p2 = payload.second_parent_id ? ctx.getPersonById(Number(payload.second_parent_id)) : null;
     const name1 = p1 ? p1.full_name : `#${payload.related_person_id}`;
-    if (payload.relation_type === "child_of") {
-      return p2 ? `Child of ${name1} & ${p2.full_name}` : `Child of ${name1}`;
+    const labels = {
+      son_of: "Son of",
+      daughter_of: "Daughter of",
+      child_of: "Child of",
+      wife_of: "Wife of",
+      husband_of: "Husband of",
+      spouse_of: "Spouse / Partner of",
+      father_of: "Father of",
+      mother_of: "Mother of",
+      parent_of: "Parent of",
+      brother_of: "Brother of",
+      sister_of: "Sister of",
+      sibling_of: "Sibling of",
+    };
+    const prefix = labels[payload.relation_type];
+    if (!prefix) return "";
+    if (["son_of", "daughter_of", "child_of"].includes(payload.relation_type) && p2) {
+      return `${prefix} ${name1} & ${p2.full_name}`;
     }
-    if (payload.relation_type === "spouse_of") return `Spouse / Partner of ${name1}`;
-    if (payload.relation_type === "parent_of") return `Parent of ${name1}`;
-    return "";
+    return `${prefix} ${name1}`;
   }
 
   async function loadQueue() {

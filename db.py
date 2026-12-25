@@ -392,7 +392,7 @@ class FamilyDB:
         if not exists:
             return
 
-        if rel_type == "child_of":
+        if rel_type in ("child_of", "son_of", "daughter_of"):
             conn.execute(
                 "INSERT OR IGNORE INTO relationships (type, person1_id, person2_id) VALUES ('parent_child', ?, ?)",
                 (related_id, new_person_id),
@@ -408,17 +408,27 @@ class FamilyDB:
                         )
                 except (TypeError, ValueError):
                     pass
-        elif rel_type == "parent_of":
+        elif rel_type in ("parent_of", "father_of", "mother_of"):
             conn.execute(
                 "INSERT OR IGNORE INTO relationships (type, person1_id, person2_id) VALUES ('parent_child', ?, ?)",
                 (new_person_id, related_id),
             )
-        elif rel_type == "spouse_of":
+        elif rel_type in ("spouse_of", "wife_of", "husband_of"):
             p1, p2 = sorted((new_person_id, related_id))
             conn.execute(
                 "INSERT OR IGNORE INTO relationships (type, person1_id, person2_id) VALUES ('spouse', ?, ?)",
                 (p1, p2),
             )
+        elif rel_type in ("sibling_of", "brother_of", "sister_of"):
+            parent_rows = conn.execute(
+                "SELECT person1_id FROM relationships WHERE type = 'parent_child' AND person2_id = ?",
+                (related_id,),
+            ).fetchall()
+            for prow in parent_rows:
+                conn.execute(
+                    "INSERT OR IGNORE INTO relationships (type, person1_id, person2_id) VALUES ('parent_child', ?, ?)",
+                    (prow["person1_id"], new_person_id),
+                )
 
     def create_person(self, data: Dict[str, Any]) -> Dict[str, Any]:
         fields = self._clean_person_fields(data)
