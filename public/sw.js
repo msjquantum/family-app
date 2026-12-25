@@ -4,12 +4,12 @@ const SHELL_ASSETS = [
   "./index.html",
   "./manifest.json",
   "./icons/icon.svg",
-  "./css/styles.css",
-  "./js/config.js",
-  "./js/api.js",
-  "./js/tree.js",
-  "./js/admin.js",
-  "./js/app.js",
+  "./css/styles.css?v=4",
+  "./js/config.js?v=4",
+  "./js/api.js?v=4",
+  "./js/tree.js?v=4",
+  "./js/admin.js?v=4",
+  "./js/app.js?v=4",
 ];
 
 self.addEventListener("install", (event) => {
@@ -40,7 +40,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: "no-cache" })
       .then((resp) => {
         if (resp.ok) {
           const copy = resp.clone();

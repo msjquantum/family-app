@@ -24,6 +24,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Stamp cache-busting asset version
+        run: |
+          VER="${GITHUB_SHA::8}"
+          sed -i "s/?v=[^\"']*/?v=${VER}/g" public/index.html public/sw.js
+          sed -i "s/family-archive-v[^\"']*/family-archive-${VER}/g" public/sw.js
+
       - name: Setup Pages
         uses: actions/configure-pages@v5
 
