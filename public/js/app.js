@@ -8,6 +8,10 @@
     relationships: [],
     session: { authenticated: false, role: "viewer", label: "Guest" },
     deferredInstallPrompt: null,
+    formMode: "suggest-add",
+    editingPersonId: null,
+    isUploadingPhoto: false,
+    isSubmittingForm: false,
   };
 
   function escapeHtml(str) {
@@ -541,9 +545,12 @@
   }
 
   function openMemberForm({ mode = "suggest-add", person = null, relatedPersonId = null } = {}) {
+    state.formMode = mode;
+    state.editingPersonId = person ? Number(person.id) : null;
     document.getElementById("form-mode").value = mode;
     document.getElementById("form-target-id").value = person ? String(person.id) : "";
     document.getElementById("form-photo-url").value = person ? person.photo_url || "" : "";
+    document.getElementById("form-photo-file").value = "";
 
     const preview = document.getElementById("form-photo-preview");
     if (person && person.photo_url) {
@@ -664,10 +671,15 @@
       tab.addEventListener("click", () => {
         const view = tab.dataset.view;
         if (view === "contribute") {
+          const alreadyOnForm = document.getElementById("view-contribute").classList.contains("active");
+          if (alreadyOnForm && state.editingPersonId) {
+            return;
+          }
           openMemberForm({
             mode: canDirectEdit() ? "admin-add" : "suggest-add",
           });
         } else {
+          state.editingPersonId = null;
           switchView(view);
         }
       });
@@ -787,6 +799,11 @@
     document.getElementById("form-photo-file").addEventListener("change", async (e) => {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
+      const submitBtn = document.getElementById("form-submit-btn");
+      const prevLabel = submitBtn.textContent;
+      state.isUploadingPhoto = true;
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Uploading photo…";
       try {
         showToast("Uploading photo…");
         const compressed = await window.FamilyAPI.compressImageFile(file);
@@ -796,17 +813,39 @@
         showToast("Photo uploaded!");
       } catch (err) {
         showToast(err.message, true);
+      } finally {
+        state.isUploadingPhoto = false;
+        submitBtn.disabled = false;
+        submitBtn.textContent = prevLabel;
       }
     });
 
     // Cancel button
-    document.getElementById("form-cancel-btn").addEventListener("click", () => switchView("tree"));
+    document.getElementById("form-cancel-btn").addEventListener("click", () => {
+      state.editingPersonId = null;
+      switchView("tree");
+    });
 
     // Member form submit
     document.getElementById("member-form").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const mode = document.getElementById("form-mode").value;
-      const targetId = document.getElementById("form-target-id").value;
+      if (state.isUploadingPhoto) {
+        showToast("Please wait for the photo upload to finish…", true);
+        return;
+      }
+      if (state.isSubmittingForm) return;
+
+      const submitBtn = document.getElementById("form-submit-btn");
+      const prevLabel = submitBtn.textContent;
+      state.isSubmittingForm = true;
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Saving…";
+
+      const targetId = state.editingPersonId || Number(document.getElementById("form-target-id").value) || null;
+      let mode = state.formMode || document.getElementById("form-mode").value;
+      // Safety guard: if we have a targetId being edited, never create a duplicate person
+      if (targetId && mode === "admin-add") mode = "admin-edit";
+      if (targetId && mode === "suggest-add") mode = "suggest-edit";
 
       const payload = {
         full_name: document.getElementById("f-full-name").value.trim(),
@@ -834,22 +873,26 @@
         if (mode === "admin-add") {
           const res = await window.FamilyAPI.createPerson(payload);
           showToast(`${res.person.full_name} added to the tree!`);
+          state.editingPersonId = null;
           await refreshAll();
           switchView("tree");
           window.FamilyTreeView.focusPerson(res.person.id);
-        } else if (mode === "admin-edit") {
-          await window.FamilyAPI.updatePerson(Number(targetId), payload);
+        } else if (mode === "admin-edit" && targetId) {
+          await window.FamilyAPI.updatePerson(targetId, payload);
           showToast("Profile updated!");
+          state.editingPersonId = null;
+          document.getElementById("form-target-id").value = "";
           await refreshAll();
           switchView("tree");
-          window.FamilyTreeView.focusPerson(Number(targetId));
-        } else if (mode === "suggest-edit") {
+          window.FamilyTreeView.focusPerson(targetId);
+        } else if (mode === "suggest-edit" && targetId) {
           await window.FamilyAPI.createSubmission({
             action: "edit_person",
-            target_person_id: Number(targetId),
+            target_person_id: targetId,
             payload,
           });
           showToast("Edit submitted for admin approval!");
+          state.editingPersonId = null;
           await loadMySubmissions();
         } else {
           await window.FamilyAPI.createSubmission({
@@ -864,6 +907,10 @@
         }
       } catch (err) {
         showToast(err.message, true);
+      } finally {
+        state.isSubmittingForm = false;
+        submitBtn.disabled = false;
+        submitBtn.textContent = prevLabel;
       }
     });
 
