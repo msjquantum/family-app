@@ -198,10 +198,10 @@ window.FamilyTreeView = (() => {
   }
 
   function formatDates(p) {
-    if (p.birth_year && p.death_year) return `${p.birth_year} – ${p.death_year}`;
-    if (p.birth_year) return `b. ${p.birth_year}`;
-    if (p.death_year) return `d. ${p.death_year}`;
-    return p.is_living ? "Living" : "";
+    if (p.birth_year && p.death_year) return `(${p.birth_year} – ${p.death_year})`;
+    if (p.birth_year) return `(${p.birth_year} – )`;
+    if (p.death_year) return `( – ${p.death_year})`;
+    return "";
   }
 
   function escapeHtml(str) {
@@ -546,11 +546,12 @@ window.FamilyTreeView = (() => {
         ? `<img src="${escapeHtml(p.photo_url)}" alt="" loading="lazy" />`
         : escapeHtml(initials(p.full_name));
 
+      const datesStr = formatDates(p);
       card.innerHTML = `
         <div class="avatar">${avatarHtml}</div>
         <div class="card-info">
           <div class="card-name">${escapeHtml(p.full_name)}</div>
-          <div class="card-dates">${escapeHtml(formatDates(p))}</div>
+          ${datesStr ? `<div class="card-dates">${escapeHtml(datesStr)}</div>` : ""}
           ${p.birthplace ? `<div class="card-place">${escapeHtml(p.birthplace)}</div>` : ""}
         </div>
       `;

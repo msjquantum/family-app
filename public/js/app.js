@@ -27,6 +27,13 @@
       .toUpperCase();
   }
 
+  function formatLifespan(p) {
+    if (p.birth_year && p.death_year) return `(${p.birth_year} – ${p.death_year})`;
+    if (p.birth_year) return `(${p.birth_year} – )`;
+    if (p.death_year) return `( – ${p.death_year})`;
+    return "";
+  }
+
   function showToast(msg, isError = false) {
     const el = document.getElementById("toast");
     el.textContent = msg;
@@ -196,17 +203,13 @@
         const avatarHtml = p.photo_url
           ? `<img src="${escapeHtml(p.photo_url)}" alt="" loading="lazy" />`
           : escapeHtml(initials(p.full_name));
-        const dates = p.birth_year
-          ? `${p.birth_year}${p.death_year ? ` – ${p.death_year}` : p.is_living ? " – Present" : ""}`
-          : p.is_living
-          ? "Living"
-          : "";
+        const dates = formatLifespan(p);
         return `
           <div class="dir-card" data-person-id="${p.id}">
             <div class="avatar">${avatarHtml}</div>
             <div class="card-info">
               <div class="card-name">${escapeHtml(p.full_name)}</div>
-              <div class="card-dates">${escapeHtml(dates)}</div>
+              ${dates ? `<div class="card-dates">${escapeHtml(dates)}</div>` : ""}
               <div class="card-place">${escapeHtml([p.birthplace, p.branch].filter(Boolean).join(" • "))}</div>
             </div>
           </div>
@@ -310,9 +313,9 @@
       ? `<img src="${escapeHtml(p.photo_url)}" alt="" />`
       : escapeHtml(initials(p.full_name));
 
+    const lifespan = formatLifespan(p);
     const chips = [
-      p.birth_year ? `Born ${p.birth_year}` : "",
-      p.death_year ? `Passed ${p.death_year}` : p.is_living ? "Living" : "",
+      lifespan,
       p.birthplace ? p.birthplace : "",
       p.branch ? p.branch : "",
     ]
@@ -360,7 +363,8 @@
     const content = document.getElementById("profile-content");
     content.innerHTML = `
       <div class="profile-hero">
-        <div class="profile-avatar">${avatarHtml}</div>
+        <div class="profile-avatar ${p.photo_url ? "clickable" : ""}" id="prof-avatar-trigger" ${p.photo_url ? 'title="Click to view full-screen photo"' : ""}>${avatarHtml}</div>
+        ${p.photo_url ? `<div class="photo-tap-hint">Tap photo to expand</div>` : ""}
         <h2 class="profile-name">${escapeHtml(p.full_name)}</h2>
         ${p.maiden_name ? `<div class="profile-maiden">Surname before marriage: ${escapeHtml(p.maiden_name)}</div>` : ""}
         <div class="profile-meta">${chips}</div>
@@ -371,6 +375,13 @@
       ${renderRelGroup("Children", children)}
       ${actionButtons}
     `;
+
+    if (p.photo_url) {
+      const avatarTrigger = document.getElementById("prof-avatar-trigger");
+      if (avatarTrigger) {
+        avatarTrigger.addEventListener("click", () => openLightbox(p.photo_url, p.full_name, lifespan));
+      }
+    }
 
     content.querySelectorAll("[data-jump-id]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -422,6 +433,22 @@
 
   function closeProfile() {
     document.getElementById("profile-modal").classList.add("hidden");
+  }
+
+  function openLightbox(photoUrl, fullName, lifespan) {
+    const lb = document.getElementById("photo-lightbox");
+    document.getElementById("lightbox-img").src = photoUrl;
+    document.getElementById("lightbox-img").alt = fullName || "";
+    document.getElementById("lightbox-caption").textContent = [fullName, lifespan]
+      .filter(Boolean)
+      .join(" ");
+    lb.classList.remove("hidden");
+  }
+
+  function closeLightbox() {
+    const lb = document.getElementById("photo-lightbox");
+    lb.classList.add("hidden");
+    document.getElementById("lightbox-img").src = "";
   }
 
   // ------------------------------------------------------------------
@@ -580,6 +607,20 @@
     document.getElementById("close-profile-btn").addEventListener("click", closeProfile);
     document.getElementById("profile-modal").addEventListener("click", (e) => {
       if (e.target.id === "profile-modal") closeProfile();
+    });
+
+    // Full-screen photo lightbox close
+    document.getElementById("close-lightbox-btn").addEventListener("click", closeLightbox);
+    document.getElementById("photo-lightbox").addEventListener("click", (e) => {
+      if (e.target.id === "photo-lightbox") closeLightbox();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        const lb = document.getElementById("photo-lightbox");
+        if (!lb.classList.contains("hidden")) {
+          closeLightbox();
+        }
+      }
     });
 
     // Auth modal
