@@ -362,7 +362,7 @@
       <div class="profile-hero">
         <div class="profile-avatar">${avatarHtml}</div>
         <h2 class="profile-name">${escapeHtml(p.full_name)}</h2>
-        ${p.maiden_name ? `<div class="profile-maiden">née ${escapeHtml(p.maiden_name)}</div>` : ""}
+        ${p.maiden_name ? `<div class="profile-maiden">Surname before marriage: ${escapeHtml(p.maiden_name)}</div>` : ""}
         <div class="profile-meta">${chips}</div>
         ${p.bio ? `<div class="profile-bio">${escapeHtml(p.bio)}</div>` : ""}
       </div>
