@@ -306,6 +306,7 @@ window.FamilyAdmin = (() => {
       const res = await window.FamilyAPI.listTokens();
       const tokens = res.tokens || [];
       const roleDisplay = {
+        viewer: "Full Viewer",
         contributor: "Contributor",
         owner: "Full Owner",
         admin: "Admin",
@@ -331,6 +332,7 @@ window.FamilyAdmin = (() => {
               </div>
               <div class="token-actions">
                 <select class="token-role-select" data-id="${t.id}" aria-label="Change role for ${escapeHtml(t.label)}">
+                  <option value="viewer" ${t.role === "viewer" ? "selected" : ""}>Full Viewer (read-only)</option>
                   <option value="contributor" ${t.role === "contributor" ? "selected" : ""}>Contributor (needs approval)</option>
                   <option value="owner" ${t.role === "owner" ? "selected" : ""}>Full Owner (direct edit)</option>
                   <option value="admin" ${t.role === "admin" ? "selected" : ""}>Admin</option>

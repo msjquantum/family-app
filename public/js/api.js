@@ -184,7 +184,9 @@ window.FamilyAPI = (() => {
 
     async getTree() {
       if (isGoogleMode()) {
-        const resp = await fetch(`${gsUrl()}?action=get_tree`);
+        const tok = getToken();
+        const url = `${gsUrl()}?action=get_tree${tok ? `&token=${encodeURIComponent(tok)}` : ""}`;
+        const resp = await fetch(url);
         const data = await resp.json();
         if (!resp.ok || data.error) throw new Error(data.error || "Failed to load tree");
         return data;

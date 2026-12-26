@@ -139,6 +139,10 @@
     return state.session.authenticated && (state.session.role === "admin" || state.session.role === "owner");
   }
 
+  function canSuggest() {
+    return state.session.authenticated && state.session.role !== "viewer";
+  }
+
   function renderSessionUI() {
     const authBtn = document.getElementById("auth-btn");
     const sessionPill = document.getElementById("session-pill");
@@ -147,7 +151,7 @@
     const tabAdmin = document.getElementById("tab-admin");
     const fab = document.getElementById("fab-add-btn");
 
-    const roleNames = { contributor: "Contributor", owner: "Full Owner", admin: "Admin" };
+    const roleNames = { viewer: "Full Viewer", contributor: "Contributor", owner: "Full Owner", admin: "Admin" };
 
     if (state.session.authenticated) {
       authBtn.classList.add("hidden");
@@ -155,7 +159,6 @@
       roleBadge.textContent = roleNames[state.session.role] || state.session.role;
       roleBadge.className = `role-badge ${state.session.role}`;
       sessionLabel.textContent = state.session.label;
-      fab.classList.remove("hidden");
 
       if (state.session.role === "admin") {
         tabAdmin.classList.remove("hidden");
@@ -163,10 +166,11 @@
         tabAdmin.classList.add("hidden");
       }
 
-      if (canDirectEdit()) {
-        fab.textContent = "+ Add Member";
+      if (canSuggest()) {
+        fab.classList.remove("hidden");
+        fab.textContent = canDirectEdit() ? "+ Add Member" : "+ Suggest Member";
       } else {
-        fab.textContent = "+ Suggest Member";
+        fab.classList.add("hidden");
       }
     } else {
       authBtn.classList.remove("hidden");
@@ -179,7 +183,80 @@
   // ------------------------------------------------------------------
   // Tree, Directory & Search Rendering
   // ------------------------------------------------------------------
-  const TREE_CACHE_KEY = "family_archive_tree_cache_v1";
+  function treeCacheKey() {
+    return state.session.authenticated
+      ? "family_archive_tree_cache_v3_full"
+      : "family_archive_tree_cache_v3_public";
+  }
+
+  function maskFirstName(name) {
+    const trimmed = String(name || "").trim();
+    if (!trimmed) return "";
+    const parts = trimmed.split(/\s+/);
+    const first = parts[0];
+    // Idempotent if already masked like "M."
+    const maskedFirst = /^[A-Za-z]\.$/.test(first) ? first : `${first.charAt(0).toUpperCase()}.`;
+    if (parts.length === 1) return maskedFirst;
+    return [maskedFirst, ...parts.slice(1)].join(" ");
+  }
+
+  function applyPublicPrivacy(data) {
+    const people = data.people || [];
+    const relationships = data.relationships || [];
+    if (!people.length) return { settings: data.settings, people, relationships };
+
+    const byId = new Set(people.map((p) => p.id));
+    const gen = new Map();
+    for (const p of people) gen.set(p.id, 0);
+
+    for (let iter = 0; iter < people.length + 2; iter++) {
+      let changed = false;
+      for (const r of relationships) {
+        if (!byId.has(r.person1_id) || !byId.has(r.person2_id)) continue;
+        if (r.type === "parent_child") {
+          const g1 = gen.get(r.person1_id);
+          const g2 = gen.get(r.person2_id);
+          if (g2 < g1 + 1) {
+            gen.set(r.person2_id, g1 + 1);
+            changed = true;
+          }
+        } else if (r.type === "spouse") {
+          const g1 = gen.get(r.person1_id);
+          const g2 = gen.get(r.person2_id);
+          const m = Math.max(g1, g2);
+          if (g1 !== m) {
+            gen.set(r.person1_id, m);
+            changed = true;
+          }
+          if (g2 !== m) {
+            gen.set(r.person2_id, m);
+            changed = true;
+          }
+        }
+      }
+      if (!changed) break;
+    }
+
+    const maxGen = Math.max(0, ...Array.from(gen.values()));
+    const redactedPeople = people.map((p) => {
+      const g = gen.get(p.id) ?? 0;
+      const copy = { ...p };
+      if (g >= maxGen - 3) {
+        copy.full_name = maskFirstName(copy.full_name);
+        copy.birth_year = "";
+      }
+      if (g >= maxGen - 2) {
+        copy.photo_url = "";
+      }
+      return copy;
+    });
+
+    return {
+      settings: data.settings,
+      people: redactedPeople,
+      relationships,
+    };
+  }
 
   function buildGraphMaps() {
     const byId = new Map(state.people.map((p) => [p.id, p]));
@@ -467,9 +544,10 @@
   }
 
   function applyTreeData(data, shouldFit = false) {
-    state.people = data.people || [];
-    state.relationships = data.relationships || [];
-    applySettings(data.settings);
+    const effective = state.session.authenticated ? data : applyPublicPrivacy(data);
+    state.people = effective.people || [];
+    state.relationships = effective.relationships || [];
+    applySettings(effective.settings);
 
     const memberCountEl = document.getElementById("member-count");
     if (memberCountEl) memberCountEl.textContent = String(state.people.length);
@@ -485,7 +563,7 @@
 
   function loadCachedTree() {
     try {
-      const raw = localStorage.getItem(TREE_CACHE_KEY);
+      const raw = localStorage.getItem(treeCacheKey());
       if (!raw) return false;
       const parsed = JSON.parse(raw);
       if (parsed && Array.isArray(parsed.people)) {
@@ -501,7 +579,7 @@
   async function refreshAll(fitAfter = false) {
     const data = await window.FamilyAPI.getTree();
     try {
-      localStorage.setItem(TREE_CACHE_KEY, JSON.stringify(data));
+      localStorage.setItem(treeCacheKey(), JSON.stringify(data));
     } catch {
       // Ignore quota errors
     }
@@ -510,7 +588,7 @@
     // Load submissions in background without blocking tree render
     if (state.session.authenticated && state.session.role === "admin") {
       window.FamilyAdmin.loadQueue().catch(() => {});
-    } else if (state.session.authenticated) {
+    } else if (canSuggest()) {
       loadMySubmissions().catch(() => {});
     }
   }
@@ -708,7 +786,7 @@
     };
 
     let actionButtons = "";
-    if (state.session.authenticated) {
+    if (canSuggest()) {
       if (canDirectEdit()) {
         actionButtons = `
           <div class="profile-actions">
@@ -726,6 +804,10 @@
         `;
       }
     }
+
+    const privacyHint = !state.session.authenticated
+      ? `<div class="privacy-hint">Some details (full name, birth year, photo) are hidden publicly. Tap the key icon on the left to enter a View Token.</div>`
+      : "";
 
     const hasFather = parents.some((par) => (par.gender || "").toLowerCase() === "male");
     const hasMother = parents.some((par) => (par.gender || "").toLowerCase() === "female");
@@ -756,6 +838,7 @@
       ${renderRelGroup("Spouse / Partner", spouses)}
       ${renderRelGroup("Children", children)}
       ${lineageSection}
+      ${privacyHint}
       ${actionButtons}
     `;
 
@@ -1142,12 +1225,13 @@
       }
     });
 
-    document.getElementById("logout-btn").addEventListener("click", () => {
+    document.getElementById("logout-btn").addEventListener("click", async () => {
       window.FamilyAPI.setToken("");
       state.session = { authenticated: false, role: "viewer", label: "Guest" };
       renderSessionUI();
       switchView("tree");
       showToast("Signed out");
+      await refreshAll(true);
     });
 
     // Relationship dropdown logic
@@ -1358,12 +1442,10 @@
       navigator.serviceWorker.register("./sw.js").catch(() => {});
     }
 
-    // Render cached tree instantly (<50ms) before network requests finish
-    const hadCache = loadCachedTree();
-
     await handleMagicLink();
-    // Fetch session and fresh tree in parallel instead of sequentially
-    await Promise.all([refreshSession(), refreshAll(!hadCache)]);
+    await refreshSession();
+    const hadCache = loadCachedTree();
+    await refreshAll(!hadCache);
     if (!hadCache) {
       window.FamilyTreeView.fitToView();
     }

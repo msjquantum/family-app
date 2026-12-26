@@ -129,8 +129,8 @@ class FamilyAppTests(unittest.TestCase):
         self.assertEqual(approved["submission"]["status"], "approved")
         self.assertEqual(approved["person"]["full_name"], "Neha Sharma")
 
-        # Now present in public tree with parent_child relationship
-        _, tree_after = self.req("GET", "/api/tree")
+        # Now present in full tree with parent_child relationship
+        _, tree_after = self.req("GET", "/api/tree", token="ADMIN-FAMILY-2026")
         neha = next(p for p in tree_after["people"] if p["full_name"] == "Neha Sharma")
         self.assertTrue(
             any(
@@ -138,6 +138,94 @@ class FamilyAppTests(unittest.TestCase):
                 for r in tree_after["relationships"]
             )
         )
+
+    def test_viewer_token_and_public_privacy_redaction(self):
+        # Add a 5th generation child (so gen 0 is 5th from bottom -> fully visible publicly)
+        _, g5_resp = self.req(
+            "POST",
+            "/api/admin/people",
+            {
+                "full_name": "Kabir Sharma",
+                "gender": "male",
+                "birth_year": "2024",
+                "is_living": 1,
+                "photo_url": "/uploads/gen5.jpg",
+                "relation_type": "son_of",
+                "related_person_id": 10,  # Aarav Sharma (gen 3 -> now 4th gen from bottom? let's verify)
+            },
+            token="ADMIN-FAMILY-2026",
+        )
+        # Also give gen 0 (Harishankar), gen 1 (Devendra), gen 2 (Rajesh), gen 3 (Aarav) photos
+        for pid in (1, 3, 7, 10):
+            self.req(
+                "PUT",
+                f"/api/admin/people/{pid}",
+                {"photo_url": f"/uploads/p{pid}.jpg"},
+                token="ADMIN-FAMILY-2026",
+            )
+
+        # Public view (no token): maxGen = 4 (gens 0,1,2,3,4)
+        # Bottom-most 4 gens (gen >= 1): first word masked to initial, birth_year cleared
+        # Bottom-most 3 gens (gen >= 2): photo_url cleared
+        status, pub = self.req("GET", "/api/tree")
+        self.assertEqual(status, 200)
+        by_id = {p["id"]: p for p in pub["people"]}
+
+        # Gen 0 (5th from bottom): fully visible
+        self.assertEqual(by_id[1]["full_name"], "Harishankar Sharma")
+        self.assertEqual(by_id[1]["birth_year"], "1922")
+        self.assertEqual(by_id[1]["photo_url"], "/uploads/p1.jpg")
+
+        # Gen 1 (4th from bottom): name masked & DOB hidden, photo STILL visible
+        self.assertEqual(by_id[3]["full_name"], "D. Sharma")
+        self.assertEqual(by_id[3]["birth_year"], "")
+        self.assertEqual(by_id[3]["photo_url"], "/uploads/p3.jpg")
+
+        # Gen 2 (3rd from bottom): name masked, DOB hidden, photo hidden
+        self.assertEqual(by_id[7]["full_name"], "R. Sharma")
+        self.assertEqual(by_id[7]["birth_year"], "")
+        self.assertEqual(by_id[7]["photo_url"], "")
+
+        # Gen 3 & Gen 4: name masked, DOB hidden, photo hidden
+        self.assertEqual(by_id[10]["full_name"], "A. Sharma")
+        self.assertEqual(by_id[10]["birth_year"], "")
+        self.assertEqual(by_id[10]["photo_url"], "")
+        g5_id = g5_resp["person"]["id"]
+        self.assertEqual(by_id[g5_id]["full_name"], "K. Sharma")
+        self.assertEqual(by_id[g5_id]["birth_year"], "")
+        self.assertEqual(by_id[g5_id]["photo_url"], "")
+
+        # Create a read-only viewer token
+        status, v_tok = self.req(
+            "POST",
+            "/api/admin/tokens",
+            {"label": "Uncle Viewer", "role": "viewer"},
+            token="ADMIN-FAMILY-2026",
+        )
+        self.assertEqual(status, 201)
+        viewer_code = v_tok["token"]["token_code"]
+
+        # Viewer token sees all full details across all generations
+        status, full = self.req("GET", "/api/tree", token=viewer_code)
+        self.assertEqual(status, 200)
+        full_by_id = {p["id"]: p for p in full["people"]}
+        self.assertEqual(full_by_id[3]["full_name"], "Devendra Sharma")
+        self.assertEqual(full_by_id[3]["birth_year"], "1948")
+        self.assertEqual(full_by_id[7]["photo_url"], "/uploads/p7.jpg")
+        self.assertEqual(full_by_id[g5_id]["full_name"], "Kabir Sharma")
+        self.assertEqual(full_by_id[g5_id]["birth_year"], "2024")
+        self.assertEqual(full_by_id[g5_id]["photo_url"], "/uploads/gen5.jpg")
+
+        # Viewer token is read-only: cannot submit, upload, or list submissions
+        status, _ = self.req(
+            "POST",
+            "/api/submissions",
+            {"action": "add_person", "payload": {"full_name": "Blocked"}},
+            token=viewer_code,
+        )
+        self.assertEqual(status, 403)
+        status, _ = self.req("GET", "/api/submissions", token=viewer_code)
+        self.assertEqual(status, 403)
 
     def test_token_creation_revocation_and_gedcom_export(self):
         # Admin creates a new contributor token

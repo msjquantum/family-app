@@ -81,7 +81,7 @@ class FamilyDB:
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     token_code TEXT UNIQUE NOT NULL,
                     label TEXT NOT NULL,
-                    role TEXT NOT NULL CHECK(role IN ('contributor', 'owner', 'admin')),
+                    role TEXT NOT NULL CHECK(role IN ('viewer', 'contributor', 'owner', 'admin')),
                     is_active INTEGER DEFAULT 1,
                     created_at TEXT NOT NULL,
                     last_used_at TEXT DEFAULT ''
@@ -281,6 +281,70 @@ class FamilyDB:
                 "relationships": relationships,
             }
 
+    @staticmethod
+    def _mask_first_name(name: str) -> str:
+        trimmed = str(name or "").strip()
+        if not trimmed:
+            return ""
+        parts = trimmed.split()
+        first = parts[0]
+        if len(first) == 2 and first[0].isalpha() and first[1] == ".":
+            masked_first = first
+        else:
+            masked_first = f"{first[0].upper()}."
+        if len(parts) == 1:
+            return masked_first
+        return " ".join([masked_first, *parts[1:]])
+
+    @classmethod
+    def redact_public_tree(cls, tree_data: Dict[str, Any]) -> Dict[str, Any]:
+        people = tree_data.get("people") or []
+        relationships = tree_data.get("relationships") or []
+        if not people:
+            return tree_data
+
+        ids = {p["id"] for p in people}
+        gen = {p["id"]: 0 for p in people}
+
+        for _ in range(len(people) + 2):
+            changed = False
+            for r in relationships:
+                p1, p2 = r["person1_id"], r["person2_id"]
+                if p1 not in ids or p2 not in ids:
+                    continue
+                if r["type"] == "parent_child":
+                    if gen[p2] < gen[p1] + 1:
+                        gen[p2] = gen[p1] + 1
+                        changed = True
+                elif r["type"] == "spouse":
+                    m = max(gen[p1], gen[p2])
+                    if gen[p1] != m:
+                        gen[p1] = m
+                        changed = True
+                    if gen[p2] != m:
+                        gen[p2] = m
+                        changed = True
+            if not changed:
+                break
+
+        max_gen = max(gen.values()) if gen else 0
+        redacted_people = []
+        for p in people:
+            g = gen.get(p["id"], 0)
+            copy = dict(p)
+            if g >= max_gen - 3:
+                copy["full_name"] = cls._mask_first_name(copy.get("full_name", ""))
+                copy["birth_year"] = ""
+            if g >= max_gen - 2:
+                copy["photo_url"] = ""
+            redacted_people.append(copy)
+
+        return {
+            "settings": tree_data.get("settings", {}),
+            "people": redacted_people,
+            "relationships": relationships,
+        }
+
     # ------------------------------------------------------------------
     # Auth / Tokens
     # ------------------------------------------------------------------
@@ -304,7 +368,7 @@ class FamilyDB:
     def list_tokens(self) -> List[Dict[str, Any]]:
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM tokens ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, id DESC"
+                "SELECT * FROM tokens ORDER BY CASE role WHEN 'admin' THEN 0 WHEN 'owner' THEN 1 WHEN 'contributor' THEN 2 WHEN 'viewer' THEN 3 ELSE 4 END, id DESC"
             ).fetchall()
             return [dict(r) for r in rows]
 
@@ -314,8 +378,8 @@ class FamilyDB:
         label = label.strip()
         if not label:
             raise ValueError("Token label is required")
-        if role not in ("contributor", "owner", "admin"):
-            raise ValueError("Role must be 'contributor', 'owner', or 'admin'")
+        if role not in ("viewer", "contributor", "owner", "admin"):
+            raise ValueError("Role must be 'viewer', 'contributor', 'owner', or 'admin'")
 
         code = custom_code.strip().upper() if custom_code and custom_code.strip() else ""
         now = utc_now()
@@ -345,8 +409,8 @@ class FamilyDB:
         label: Optional[str] = None,
         role: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
-        if role is not None and role not in ("contributor", "owner", "admin"):
-            raise ValueError("Role must be 'contributor', 'owner', or 'admin'")
+        if role is not None and role not in ("viewer", "contributor", "owner", "admin"):
+            raise ValueError("Role must be 'viewer', 'contributor', 'owner', or 'admin'")
         with self.connect() as conn:
             row = conn.execute("SELECT * FROM tokens WHERE id = ?", (token_id,)).fetchone()
             if not row:

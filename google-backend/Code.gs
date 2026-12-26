@@ -49,26 +49,105 @@ const SCHEMAS = {
 // ============================================================================
 // HTTP Entry Points (CORS-clean: GET + text/plain POST)
 // ============================================================================
-const TREE_CACHE_KEY = "family_tree_json_v1";
+const TREE_CACHE_PUBLIC_KEY = "family_tree_public_v2";
+const TREE_CACHE_FULL_KEY = "family_tree_full_v2";
 const TREE_CACHE_SECONDS = 300; // 5 minutes in Apps Script RAM cache
 
 function invalidateTreeCache_() {
   try {
-    CacheService.getScriptCache().remove(TREE_CACHE_KEY);
+    const cache = CacheService.getScriptCache();
+    cache.remove(TREE_CACHE_PUBLIC_KEY);
+    cache.remove(TREE_CACHE_FULL_KEY);
   } catch (_) {}
+}
+
+function maskFirstName_(name) {
+  const trimmed = String(name || "").trim();
+  if (!trimmed) return "";
+  const parts = trimmed.split(/\s+/);
+  const first = parts[0];
+  const maskedFirst = /^[A-Za-z]\.$/.test(first) ? first : first.charAt(0).toUpperCase() + ".";
+  if (parts.length === 1) return maskedFirst;
+  return [maskedFirst].concat(parts.slice(1)).join(" ");
+}
+
+function redactPublicTree_(treeData) {
+  const people = (treeData && treeData.people) || [];
+  const relationships = (treeData && treeData.relationships) || [];
+  if (!people.length) return treeData;
+
+  const byId = {};
+  const gen = {};
+  people.forEach(function (p) {
+    byId[p.id] = true;
+    gen[p.id] = 0;
+  });
+
+  for (let iter = 0; iter < people.length + 2; iter++) {
+    let changed = false;
+    for (let i = 0; i < relationships.length; i++) {
+      const r = relationships[i];
+      if (!byId[r.person1_id] || !byId[r.person2_id]) continue;
+      if (r.type === "parent_child") {
+        if (gen[r.person2_id] < gen[r.person1_id] + 1) {
+          gen[r.person2_id] = gen[r.person1_id] + 1;
+          changed = true;
+        }
+      } else if (r.type === "spouse") {
+        const m = Math.max(gen[r.person1_id], gen[r.person2_id]);
+        if (gen[r.person1_id] !== m) { gen[r.person1_id] = m; changed = true; }
+        if (gen[r.person2_id] !== m) { gen[r.person2_id] = m; changed = true; }
+      }
+    }
+    if (!changed) break;
+  }
+
+  let maxGen = 0;
+  people.forEach(function (p) {
+    if (gen[p.id] > maxGen) maxGen = gen[p.id];
+  });
+
+  const redactedPeople = people.map(function (p) {
+    const g = gen[p.id] || 0;
+    const copy = Object.assign({}, p);
+    if (g >= maxGen - 3) {
+      copy.full_name = maskFirstName_(copy.full_name);
+      copy.birth_year = "";
+    }
+    if (g >= maxGen - 2) {
+      copy.photo_url = "";
+    }
+    return copy;
+  });
+
+  return {
+    settings: treeData.settings,
+    people: redactedPeople,
+    relationships: relationships,
+  };
+}
+
+function getTreeJsonForAuth_(isAuthed) {
+  const cache = CacheService.getScriptCache();
+  const key = isAuthed ? TREE_CACHE_FULL_KEY : TREE_CACHE_PUBLIC_KEY;
+  const cached = cache.get(key);
+  if (cached) return cached;
+
+  const fullTree = getTreeData_();
+  const result = isAuthed ? fullTree : redactPublicTree_(fullTree);
+  const json = JSON.stringify(result);
+  try { cache.put(key, json, TREE_CACHE_SECONDS); } catch (_) {}
+  return json;
 }
 
 function doGet(e) {
   try {
-    const action = (e && e.parameter && e.parameter.action) || "get_tree";
+    const params = (e && e.parameter) || {};
+    const action = params.action || "get_tree";
     if (action === "get_tree") {
-      const cache = CacheService.getScriptCache();
-      const cached = cache.get(TREE_CACHE_KEY);
-      if (cached) {
-        return ContentService.createTextOutput(cached).setMimeType(ContentService.MimeType.JSON);
-      }
-      const json = JSON.stringify(getTreeData_());
-      try { cache.put(TREE_CACHE_KEY, json, TREE_CACHE_SECONDS); } catch (_) {}
+      const token = String(params.token || "").trim();
+      const isAuthed = Boolean(token && verifyToken_(token, false).authenticated);
+      const json = getTreeJsonForAuth_(isAuthed);
       return ContentService.createTextOutput(json).setMimeType(ContentService.MimeType.JSON);
     }
     return jsonOut_({ ok: true, message: "Family Archive Google Backend is running" });
@@ -86,7 +165,11 @@ function doPost(e) {
     const token = String(body.token || "");
 
     // Read-only actions don't need write lock
-    if (action === "get_tree") return jsonOut_(getTreeData_());
+    if (action === "get_tree") {
+      const isAuthed = Boolean(token && verifyToken_(token, false).authenticated);
+      const json = getTreeJsonForAuth_(isAuthed);
+      return ContentService.createTextOutput(json).setMimeType(ContentService.MimeType.JSON);
+    }
     if (action === "get_session") return jsonOut_(verifyToken_(token, false));
     if (action === "list_submissions") return jsonOut_(listSubmissions_(token, body.status || ""));
     if (action === "admin_list_tokens") return jsonOut_(adminListTokens_(token));
@@ -306,9 +389,9 @@ function checkRole_(tokenCode, minRole) {
   });
   if (!tok) throw new Error("Invalid or revoked access token");
 
-  const levels = { contributor: 1, owner: 2, admin: 3 };
-  const tokLvl = levels[tok.role] || 1;
-  const reqLvl = levels[minRole || "contributor"] || 1;
+  const levels = { viewer: 0, contributor: 1, owner: 2, admin: 3 };
+  const tokLvl = levels[tok.role] !== undefined ? levels[tok.role] : 0;
+  const reqLvl = levels[minRole || "contributor"] !== undefined ? levels[minRole || "contributor"] : 1;
   if (tokLvl < reqLvl) throw new Error("Insufficient privileges (" + minRole + " required)");
   return tok;
 }
@@ -668,10 +751,10 @@ function normalizeToken_(t) {
 
 function adminListTokens_(token) {
   checkRole_(token, "admin");
-  const order = { admin: 0, owner: 1, contributor: 2 };
+  const order = { admin: 0, owner: 1, contributor: 2, viewer: 3 };
   const tokens = readTable_("tokens")
     .map(normalizeToken_)
-    .sort(function (a, b) { return (order[a.role] || 9) - (order[b.role] || 9) || b.id - a.id; });
+    .sort(function (a, b) { return (order[a.role] !== undefined ? order[a.role] : 9) - (order[b.role] !== undefined ? order[b.role] : 9) || b.id - a.id; });
   return { tokens: tokens };
 }
 
@@ -679,7 +762,7 @@ function adminCreateToken_(token, label, role, customCode) {
   checkRole_(token, "admin");
   label = String(label || "").trim();
   if (!label) throw new Error("Token label is required");
-  if (["contributor", "owner", "admin"].indexOf(role) === -1) throw new Error("Invalid role");
+  if (["viewer", "contributor", "owner", "admin"].indexOf(role) === -1) throw new Error("Invalid role");
 
   const tokens = readTable_("tokens");
   let code = String(customCode || "").trim().toUpperCase();
@@ -708,7 +791,7 @@ function adminUpdateToken_(token, tokenId, isActive, label, role) {
   const tokens = readTable_("tokens");
   const row = tokens.find(function (t) { return Number(t.id) === Number(tokenId); });
   if (!row) throw new Error("Token not found");
-  if (role && ["contributor", "owner", "admin"].indexOf(role) === -1) throw new Error("Invalid role");
+  if (role && ["viewer", "contributor", "owner", "admin"].indexOf(role) === -1) throw new Error("Invalid role");
 
   if (typeof isActive === "boolean") row.is_active = isActive;
   if (label && String(label).trim()) row.label = String(label).trim();

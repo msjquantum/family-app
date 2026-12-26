@@ -111,7 +111,7 @@ class FamilyRequestHandler(BaseHTTPRequestHandler):
         if not token:
             self._send_error_json("Valid access token required", HTTPStatus.UNAUTHORIZED)
             return None
-        levels = {"contributor": 1, "owner": 2, "admin": 3}
+        levels = {"viewer": 0, "contributor": 1, "owner": 2, "admin": 3}
         req_role = min_role or ("admin" if require_admin else "contributor")
         if levels.get(token["role"], 0) < levels.get(req_role, 1):
             self._send_error_json(f"{req_role.capitalize()} privileges required", HTTPStatus.FORBIDDEN)
@@ -151,7 +151,12 @@ class FamilyRequestHandler(BaseHTTPRequestHandler):
         query = parse_qs(parsed.query)
 
         if path == "/api/tree":
-            self._send_json(self.server.db.get_tree_data())
+            code = self._get_token_header(query)
+            token = self.server.db.verify_token(code, touch=False)
+            tree = self.server.db.get_tree_data()
+            if not token:
+                tree = self.server.db.redact_public_tree(tree)
+            self._send_json(tree)
             return
 
         if path == "/api/session":

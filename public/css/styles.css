@@ -242,9 +242,24 @@ html, body {
   color: var(--success);
 }
 
+.role-badge.viewer {
+  background: #E8F3F1;
+  color: #246A61;
+}
+
 .role-badge.owner {
   background: #E6F0FA;
   color: #2B5B84;
+}
+
+.privacy-hint {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface-alt);
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.45;
 }
 
 .role-badge.admin {
