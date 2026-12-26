@@ -156,6 +156,11 @@ class FamilyRequestHandler(BaseHTTPRequestHandler):
             tree = self.server.db.get_tree_data()
             if not token:
                 tree = self.server.db.redact_public_tree(tree)
+            elif token["role"] != "admin" and token.get("scope_person_id"):
+                allowed, _ = self.server.db.compute_branch_scope(
+                    int(token["scope_person_id"]), tree["people"], tree["relationships"]
+                )
+                tree = self.server.db.redact_public_tree(tree, allowed_ids=allowed)
             self._send_json(tree)
             return
 
@@ -163,7 +168,7 @@ class FamilyRequestHandler(BaseHTTPRequestHandler):
             code = self._get_token_header(query)
             token = self.server.db.verify_token(code, touch=False)
             if not token:
-                self._send_json({"authenticated": False, "role": "viewer", "label": "Guest"})
+                self._send_json({"authenticated": False, "role": "viewer", "label": "Guest", "scope_person_id": None})
             else:
                 self._send_json(
                     {
@@ -171,6 +176,7 @@ class FamilyRequestHandler(BaseHTTPRequestHandler):
                         "role": token["role"],
                         "label": token["label"],
                         "token_id": token["id"],
+                        "scope_person_id": token.get("scope_person_id"),
                     }
                 )
             return
@@ -264,6 +270,7 @@ class FamilyRequestHandler(BaseHTTPRequestHandler):
                     "role": token["role"],
                     "label": token["label"],
                     "token_id": token["id"],
+                    "scope_person_id": token.get("scope_person_id"),
                 }
             )
             return
@@ -317,8 +324,11 @@ class FamilyRequestHandler(BaseHTTPRequestHandler):
             else:
                 target_id = None
             try:
+                self.server.db.assert_in_branch_scope(token, action, target_id, payload)
                 sub = self.server.db.create_submission(token, action, payload, target_id)
                 self._send_json({"submission": sub}, HTTPStatus.CREATED)
+            except PermissionError as e:
+                self._send_error_json(str(e), HTTPStatus.FORBIDDEN)
             except ValueError as e:
                 self._send_error_json(str(e), HTTPStatus.BAD_REQUEST)
             return
@@ -351,8 +361,11 @@ class FamilyRequestHandler(BaseHTTPRequestHandler):
             if not token:
                 return
             try:
+                self.server.db.assert_in_branch_scope(token, "add_person", None, body)
                 person = self.server.db.create_person(body)
                 self._send_json({"person": person}, HTTPStatus.CREATED)
+            except PermissionError as e:
+                self._send_error_json(str(e), HTTPStatus.FORBIDDEN)
             except ValueError as e:
                 self._send_error_json(str(e), HTTPStatus.BAD_REQUEST)
             return
@@ -381,6 +394,7 @@ class FamilyRequestHandler(BaseHTTPRequestHandler):
                     label=str(body.get("label", "")),
                     role=str(body.get("role", "contributor")),
                     custom_code=str(body.get("token_code", "")),
+                    scope_person_id=body.get("scope_person_id"),
                 )
                 self._send_json({"token": created}, HTTPStatus.CREATED)
             except Exception as e:
@@ -415,11 +429,14 @@ class FamilyRequestHandler(BaseHTTPRequestHandler):
                 return
             person_id = int(m_person.group(1))
             try:
+                self.server.db.assert_in_branch_scope(token, "edit_person", person_id, body)
                 updated = self.server.db.update_person(person_id, body)
                 if not updated:
                     self._send_error_json("Person not found", HTTPStatus.NOT_FOUND)
                     return
                 self._send_json({"person": updated})
+            except PermissionError as e:
+                self._send_error_json(str(e), HTTPStatus.FORBIDDEN)
             except ValueError as e:
                 self._send_error_json(str(e), HTTPStatus.BAD_REQUEST)
             return
@@ -454,8 +471,11 @@ class FamilyRequestHandler(BaseHTTPRequestHandler):
             is_active = body.get("is_active") if "is_active" in body else None
             label = body.get("label") if "label" in body else None
             role = body.get("role") if "role" in body else None
+            scope_arg = body.get("scope_person_id") if "scope_person_id" in body else ...
             try:
-                updated = self.server.db.update_token(tok_id, is_active=is_active, label=label, role=role)
+                updated = self.server.db.update_token(
+                    tok_id, is_active=is_active, label=label, role=role, scope_person_id=scope_arg
+                )
             except ValueError as e:
                 self._send_error_json(str(e), HTTPStatus.BAD_REQUEST)
                 return
@@ -477,7 +497,13 @@ class FamilyRequestHandler(BaseHTTPRequestHandler):
             token = self._require_auth(query, min_role="owner")
             if not token:
                 return
-            deleted = self.server.db.delete_person(int(m_person.group(1)))
+            pid = int(m_person.group(1))
+            try:
+                self.server.db.assert_in_branch_scope(token, "delete_person", pid)
+            except PermissionError as e:
+                self._send_error_json(str(e), HTTPStatus.FORBIDDEN)
+                return
+            deleted = self.server.db.delete_person(pid)
             if not deleted:
                 self._send_error_json("Person not found", HTTPStatus.NOT_FOUND)
                 return
@@ -489,7 +515,13 @@ class FamilyRequestHandler(BaseHTTPRequestHandler):
             token = self._require_auth(query, min_role="owner")
             if not token:
                 return
-            deleted = self.server.db.delete_relationship(int(m_rel.group(1)))
+            rid = int(m_rel.group(1))
+            try:
+                self.server.db.assert_in_branch_scope(token, "delete_relationship", rid)
+            except PermissionError as e:
+                self._send_error_json(str(e), HTTPStatus.FORBIDDEN)
+                return
+            deleted = self.server.db.delete_relationship(rid)
             if not deleted:
                 self._send_error_json("Relationship not found", HTTPStatus.NOT_FOUND)
                 return

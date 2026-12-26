@@ -263,6 +263,136 @@ class FamilyAppTests(unittest.TestCase):
         self.assertIn("Harishankar /Sharma/", ged)
         self.assertIn("0 TRLR", ged)
 
+    def test_branchwise_owner_token_visibility_and_write_scope(self):
+        # Seed photos across branches so redaction is clearly observable
+        for pid in (1, 3, 4, 5, 7, 9, 10, 11):
+            self.req(
+                "PUT",
+                f"/api/admin/people/{pid}",
+                {"photo_url": f"/uploads/p{pid}.jpg"},
+                token="ADMIN-FAMILY-2026",
+            )
+
+        # Create branchwise OWNER token anchored at Devendra Sharma (id 3)
+        status, tok_resp = self.req(
+            "POST",
+            "/api/admin/tokens",
+            {"label": "Rajesh Branch Owner", "role": "owner", "scope_person_id": 3},
+            token="ADMIN-FAMILY-2026",
+        )
+        self.assertEqual(status, 201)
+        branch_code = tok_resp["token"]["token_code"]
+        tok_id = tok_resp["token"]["id"]
+        self.assertEqual(tok_resp["token"]["scope_person_id"], 3)
+
+        # Visibility: full details for anchor (3), spouse (4), above (1), below (7,10,11)
+        # Parallel branch (Meera id 5, Vikram id 9) MUST be redacted (4-gen sample tree -> all 4 gens masked for public)
+        status, scoped_tree = self.req("GET", "/api/tree", token=branch_code)
+        self.assertEqual(status, 200)
+        by_id = {p["id"]: p for p in scoped_tree["people"]}
+
+        # Above, anchor, spouse, below: unredacted
+        self.assertEqual(by_id[1]["full_name"], "Harishankar Sharma")
+        self.assertEqual(by_id[1]["birth_year"], "1922")
+        self.assertEqual(by_id[1]["photo_url"], "/uploads/p1.jpg")
+        self.assertEqual(by_id[3]["full_name"], "Devendra Sharma")
+        self.assertEqual(by_id[3]["birth_year"], "1948")
+        self.assertEqual(by_id[4]["full_name"], "Sunita Sharma")
+        self.assertEqual(by_id[7]["full_name"], "Rajesh Sharma")
+        self.assertEqual(by_id[7]["photo_url"], "/uploads/p7.jpg")
+        self.assertEqual(by_id[10]["full_name"], "Aarav Sharma")
+        self.assertEqual(by_id[10]["photo_url"], "/uploads/p10.jpg")
+
+        # Parallel branch (Meera gen 1 -> 3rd from bottom, Vikram gen 2 -> 2nd from bottom): redacted
+        self.assertEqual(by_id[5]["full_name"], "M. Gupta")
+        self.assertEqual(by_id[5]["birth_year"], "")
+        self.assertEqual(by_id[5]["photo_url"], "")
+        self.assertEqual(by_id[9]["full_name"], "V. Gupta")
+        self.assertEqual(by_id[9]["birth_year"], "")
+        self.assertEqual(by_id[9]["photo_url"], "")
+
+        # Write permissions: editing Rajesh (below) & Harishankar (above) succeeds
+        status, _ = self.req("PUT", "/api/admin/people/7", {"branch": "Elder Branch Updated"}, token=branch_code)
+        self.assertEqual(status, 200)
+        status, _ = self.req("PUT", "/api/admin/people/1", {"bio": "Updated bio"}, token=branch_code)
+        self.assertEqual(status, 200)
+
+        # Write permissions: editing Meera or deleting Vikram (parallel) returns 403
+        status, _ = self.req("PUT", "/api/admin/people/5", {"bio": "Blocked"}, token=branch_code)
+        self.assertEqual(status, 403)
+        status, _ = self.req("DELETE", "/api/admin/people/9", token=branch_code)
+        self.assertEqual(status, 403)
+
+        # Adding a child under Devendra (anchor) succeeds
+        status, added = self.req(
+            "POST",
+            "/api/admin/people",
+            {
+                "full_name": "Kavita Sharma",
+                "gender": "female",
+                "relation_type": "daughter_of",
+                "related_person_id": 3,
+            },
+            token=branch_code,
+        )
+        self.assertEqual(status, 201)
+
+        # Adding a child under Meera (parallel) or Harishankar (ancestor -> parallel branch) returns 403
+        status, _ = self.req(
+            "POST",
+            "/api/admin/people",
+            {
+                "full_name": "Parallel Child",
+                "gender": "male",
+                "relation_type": "son_of",
+                "related_person_id": 5,
+            },
+            token=branch_code,
+        )
+        self.assertEqual(status, 403)
+        status, _ = self.req(
+            "POST",
+            "/api/admin/people",
+            {
+                "full_name": "Parallel Uncle",
+                "gender": "male",
+                "relation_type": "son_of",
+                "related_person_id": 1,
+            },
+            token=branch_code,
+        )
+        self.assertEqual(status, 403)
+
+        # Adding a sibling of anchor (Devendra) returns 403 (parallel branch)
+        status, _ = self.req(
+            "POST",
+            "/api/admin/people",
+            {
+                "full_name": "Parallel Sibling",
+                "gender": "male",
+                "relation_type": "brother_of",
+                "related_person_id": 3,
+            },
+            token=branch_code,
+        )
+        self.assertEqual(status, 403)
+
+        # Updating token scope back to None (Entire Tree) grants full access
+        status, patched = self.req(
+            "PATCH",
+            f"/api/admin/tokens/{tok_id}",
+            {"scope_person_id": None},
+            token="ADMIN-FAMILY-2026",
+        )
+        self.assertEqual(status, 200)
+        self.assertIsNone(patched["token"]["scope_person_id"])
+
+        status, full_tree = self.req("GET", "/api/tree", token=branch_code)
+        self.assertEqual(status, 200)
+        full_by_id = {p["id"]: p for p in full_tree["people"]}
+        self.assertEqual(full_by_id[5]["full_name"], "Meera Gupta")
+        self.assertEqual(full_by_id[9]["photo_url"], "/uploads/p9.jpg")
+
 
 if __name__ == "__main__":
     unittest.main()

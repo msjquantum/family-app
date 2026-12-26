@@ -275,6 +275,24 @@ html, body {
   border-radius: 8px;
 }
 
+.token-scope-select {
+  width: auto !important;
+  max-width: 220px;
+  padding: 5px 10px !important;
+  font-size: 0.8rem !important;
+  font-weight: 600;
+  border-radius: 8px;
+}
+
+.branch-scope-pill {
+  background: #E6F0FA;
+  color: #2B5B84;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
 /* Buttons */
 .btn {
   display: inline-flex;
@@ -951,7 +969,7 @@ input:focus, select:focus, textarea:focus {
 
 .inline-form {
   display: grid;
-  grid-template-columns: 1.4fr 1fr 1.2fr auto;
+  grid-template-columns: 1.2fr 0.9fr 1.1fr 1.2fr auto;
   gap: 10px;
   margin-top: 12px;
 }

@@ -389,6 +389,7 @@ window.FamilyAPI = (() => {
           label: body.label || "",
           role: body.role || "contributor",
           custom_code: body.token_code || "",
+          scope_person_id: body.scope_person_id || null,
         });
       }
       if (!isSupabaseMode()) {
@@ -407,11 +408,14 @@ window.FamilyAPI = (() => {
 
     async updateToken(id, body) {
       if (isGoogleMode()) {
+        const hasScope = Object.prototype.hasOwnProperty.call(body, "scope_person_id");
         return gsPost("admin_update_token", {
           token_id: id,
           is_active: typeof body.is_active === "boolean" ? body.is_active : null,
           label: body.label || null,
           role: body.role || null,
+          has_scope_update: hasScope,
+          scope_person_id: hasScope ? (body.scope_person_id || null) : null,
         });
       }
       if (!isSupabaseMode()) {

@@ -143,6 +143,114 @@
     return state.session.authenticated && state.session.role !== "viewer";
   }
 
+  function computeBranchScope(anchorId, people, relationships) {
+    const idNum = Number(anchorId);
+    const byId = new Set((people || []).map((p) => Number(p.id)));
+    if (!idNum || !byId.has(idNum)) {
+      return { anchorId: idNum, allowedIds: new Set(), descendantsAndSelf: new Set() };
+    }
+    const parentsOf = new Map();
+    const childrenOf = new Map();
+    const spousesOf = new Map();
+    for (const p of people) {
+      const pid = Number(p.id);
+      parentsOf.set(pid, []);
+      childrenOf.set(pid, []);
+      spousesOf.set(pid, []);
+    }
+    for (const r of relationships || []) {
+      const p1 = Number(r.person1_id);
+      const p2 = Number(r.person2_id);
+      if (!byId.has(p1) || !byId.has(p2)) continue;
+      if (r.type === "parent_child") {
+        parentsOf.get(p2).push(p1);
+        childrenOf.get(p1).push(p2);
+      } else if (r.type === "spouse") {
+        spousesOf.get(p1).push(p2);
+        spousesOf.get(p2).push(p1);
+      }
+    }
+
+    // 1. Anchor + all descendants below it
+    const descendantsAndSelf = new Set([idNum]);
+    const downQ = [idNum];
+    while (downQ.length) {
+      const cur = downQ.shift();
+      for (const cid of childrenOf.get(cur) || []) {
+        if (!descendantsAndSelf.has(cid)) {
+          descendantsAndSelf.add(cid);
+          downQ.push(cid);
+        }
+      }
+    }
+    // Add direct spouses of anchor & descendants
+    const descBase = Array.from(descendantsAndSelf);
+    for (const pid of descBase) {
+      for (const sid of spousesOf.get(pid) || []) {
+        descendantsAndSelf.add(sid);
+      }
+    }
+
+    // 2. All ancestors above anchor (never walk down from ancestors -> excludes parallel branches)
+    const ancestors = new Set();
+    const upQ = [idNum];
+    const visitedUp = new Set([idNum]);
+    while (upQ.length) {
+      const cur = upQ.shift();
+      for (const pid of parentsOf.get(cur) || []) {
+        if (!visitedUp.has(pid)) {
+          visitedUp.add(pid);
+          ancestors.add(pid);
+          upQ.push(pid);
+        }
+      }
+    }
+    const ancBase = Array.from(ancestors);
+    for (const pid of ancBase) {
+      for (const sid of spousesOf.get(pid) || []) {
+        ancestors.add(sid);
+      }
+    }
+
+    const allowedIds = new Set([...descendantsAndSelf, ...ancestors]);
+    return { anchorId: idNum, allowedIds, descendantsAndSelf };
+  }
+
+  function getActiveBranchScope() {
+    if (
+      !state.session.authenticated ||
+      state.session.role === "admin" ||
+      !state.session.scope_person_id
+    ) {
+      return null;
+    }
+    return computeBranchScope(
+      Number(state.session.scope_person_id),
+      state.people,
+      state.relationships
+    );
+  }
+
+  function isPersonInScope(personId) {
+    const scope = getActiveBranchScope();
+    if (!scope) return true;
+    return scope.allowedIds.has(Number(personId));
+  }
+
+  function formatSessionLabelText() {
+    const base = state.session.label || "";
+    if (
+      state.session.authenticated &&
+      state.session.role !== "admin" &&
+      state.session.scope_person_id
+    ) {
+      const anchor = getPersonById(Number(state.session.scope_person_id));
+      const anchorName = anchor ? anchor.full_name : `#${state.session.scope_person_id}`;
+      return `${base} · Branch: ${anchorName}`;
+    }
+    return base;
+  }
+
   function renderSessionUI() {
     const authBtn = document.getElementById("auth-btn");
     const sessionPill = document.getElementById("session-pill");
@@ -158,7 +266,7 @@
       sessionPill.classList.remove("hidden");
       roleBadge.textContent = roleNames[state.session.role] || state.session.role;
       roleBadge.className = `role-badge ${state.session.role}`;
-      sessionLabel.textContent = state.session.label;
+      sessionLabel.textContent = formatSessionLabelText();
 
       if (state.session.role === "admin") {
         tabAdmin.classList.remove("hidden");
@@ -184,9 +292,11 @@
   // Tree, Directory & Search Rendering
   // ------------------------------------------------------------------
   function treeCacheKey() {
-    return state.session.authenticated
-      ? "family_archive_tree_cache_v3_full"
-      : "family_archive_tree_cache_v3_public";
+    if (!state.session.authenticated) return "family_archive_tree_cache_v3_public";
+    if (state.session.role !== "admin" && state.session.scope_person_id) {
+      return `family_archive_tree_cache_v3_scope_${state.session.scope_person_id}`;
+    }
+    return "family_archive_tree_cache_v3_full";
   }
 
   function maskFirstName(name) {
@@ -200,7 +310,7 @@
     return [maskedFirst, ...parts.slice(1)].join(" ");
   }
 
-  function applyPublicPrivacy(data) {
+  function applyPublicPrivacy(data, allowedIds = null) {
     const people = data.people || [];
     const relationships = data.relationships || [];
     if (!people.length) return { settings: data.settings, people, relationships };
@@ -239,6 +349,9 @@
 
     const maxGen = Math.max(0, ...Array.from(gen.values()));
     const redactedPeople = people.map((p) => {
+      if (allowedIds && allowedIds.has(Number(p.id))) {
+        return { ...p };
+      }
       const g = gen.get(p.id) ?? 0;
       const copy = { ...p };
       if (g >= maxGen - 3) {
@@ -544,7 +657,17 @@
   }
 
   function applyTreeData(data, shouldFit = false) {
-    const effective = state.session.authenticated ? data : applyPublicPrivacy(data);
+    let effective = data;
+    if (!state.session.authenticated) {
+      effective = applyPublicPrivacy(data, null);
+    } else if (state.session.role !== "admin" && state.session.scope_person_id) {
+      const scope = computeBranchScope(
+        Number(state.session.scope_person_id),
+        data.people || [],
+        data.relationships || []
+      );
+      effective = applyPublicPrivacy(data, scope.allowedIds);
+    }
     state.people = effective.people || [];
     state.relationships = effective.relationships || [];
     applySettings(effective.settings);
@@ -559,6 +682,10 @@
     }
     renderDirectory();
     populateRelativeSelects();
+    renderSessionUI();
+    if (window.FamilyAdmin && window.FamilyAdmin.populateTokenScopeSelect) {
+      window.FamilyAdmin.populateTokenScopeSelect();
+    }
   }
 
   function loadCachedTree() {
@@ -786,12 +913,15 @@
     };
 
     let actionButtons = "";
-    if (canSuggest()) {
+    const inScope = isPersonInScope(personId);
+    const isAdmin = state.session.authenticated && state.session.role === "admin";
+    if (canSuggest() && inScope) {
       if (canDirectEdit()) {
         actionButtons = `
           <div class="profile-actions">
             <button class="btn btn-primary btn-sm" id="prof-edit-btn">Edit Profile</button>
             <button class="btn btn-outline btn-sm" id="prof-add-rel-btn">+ Add Relative</button>
+            ${isAdmin ? `<button class="btn btn-outline btn-sm" id="prof-branch-token-btn">Branch Token</button>` : ""}
             <button class="btn btn-danger btn-sm" id="prof-delete-btn">Delete</button>
           </div>
         `;
@@ -805,9 +935,12 @@
       }
     }
 
-    const privacyHint = !state.session.authenticated
-      ? `<div class="privacy-hint">Some details (full name, birth year, photo) are hidden publicly. Tap the key icon on the left to enter a View Token.</div>`
-      : "";
+    let privacyHint = "";
+    if (!state.session.authenticated) {
+      privacyHint = `<div class="privacy-hint">Some details (full name, birth year, photo) are hidden publicly. Tap the key icon on the left to enter a View Token.</div>`;
+    } else if (!inScope) {
+      privacyHint = `<div class="privacy-hint">Outside your assigned branch scope — showing public details only.</div>`;
+    }
 
     const hasFather = parents.some((par) => (par.gender || "").toLowerCase() === "male");
     const hasMother = parents.some((par) => (par.gender || "").toLowerCase() === "female");
@@ -889,6 +1022,15 @@
       });
     }
 
+    const branchTokenBtn = document.getElementById("prof-branch-token-btn");
+    if (branchTokenBtn) {
+      branchTokenBtn.addEventListener("click", () => {
+        closeProfile();
+        switchView("admin");
+        window.FamilyAdmin.openCreateTokenForPerson(p.id, p.full_name);
+      });
+    }
+
     const delBtn = document.getElementById("prof-delete-btn");
     if (delBtn) {
       delBtn.addEventListener("click", async () => {
@@ -930,18 +1072,137 @@
   // ------------------------------------------------------------------
   // Contributor & Admin Member Form
   // ------------------------------------------------------------------
+  function buildGroupedPersonOptions({
+    emptyLabel = "Select person…",
+    selectedId = null,
+    excludeId = null,
+    allowedIds = null,
+    prefix = "",
+  } = {}) {
+    const people = state.people || [];
+    const relationships = state.relationships || [];
+    const byId = new Map(people.map((p) => [Number(p.id), p]));
+    const parentsOf = new Map();
+    const spousesOf = new Map();
+    const gen = new Map();
+
+    for (const p of people) {
+      const pid = Number(p.id);
+      parentsOf.set(pid, []);
+      spousesOf.set(pid, []);
+      gen.set(pid, 0);
+    }
+
+    for (const r of relationships) {
+      const p1 = Number(r.person1_id);
+      const p2 = Number(r.person2_id);
+      if (!byId.has(p1) || !byId.has(p2)) continue;
+      if (r.type === "parent_child") {
+        parentsOf.get(p2).push(p1);
+      } else if (r.type === "spouse") {
+        spousesOf.get(p1).push(p2);
+        spousesOf.get(p2).push(p1);
+      }
+    }
+
+    for (let iter = 0; iter < people.length + 2; iter++) {
+      let changed = false;
+      for (const r of relationships) {
+        const p1 = Number(r.person1_id);
+        const p2 = Number(r.person2_id);
+        if (!byId.has(p1) || !byId.has(p2)) continue;
+        if (r.type === "parent_child") {
+          if (gen.get(p2) < gen.get(p1) + 1) {
+            gen.set(p2, gen.get(p1) + 1);
+            changed = true;
+          }
+        } else if (r.type === "spouse") {
+          const m = Math.max(gen.get(p1), gen.get(p2));
+          if (gen.get(p1) !== m) {
+            gen.set(p1, m);
+            changed = true;
+          }
+          if (gen.get(p2) !== m) {
+            gen.set(p2, m);
+            changed = true;
+          }
+        }
+      }
+      if (!changed) break;
+    }
+
+    function getDisambiguator(p) {
+      const pid = Number(p.id);
+      const g = (p.gender || "").toLowerCase();
+      const pars = (parentsOf.get(pid) || []).map((id) => byId.get(id)).filter(Boolean);
+      const father = pars.find((par) => (par.gender || "").toLowerCase() === "male");
+      const primaryParent = father || pars[0] || null;
+      const parts = [];
+      let sortKey = "";
+
+      if (primaryParent) {
+        sortKey = primaryParent.full_name || "";
+        const relPrefix = g === "male" ? "s/o" : g === "female" ? "d/o" : "c/o";
+        parts.push(`${relPrefix} ${primaryParent.full_name}`);
+      } else {
+        const sp = (spousesOf.get(pid) || []).map((id) => byId.get(id)).find(Boolean);
+        if (sp) {
+          sortKey = sp.full_name || "";
+          const spPrefix = g === "female" ? "w/o" : g === "male" ? "h/o" : "m.";
+          parts.push(`${spPrefix} ${sp.full_name}`);
+        }
+      }
+      if (p.birth_year) parts.push(p.birth_year);
+      return { text: parts.length ? ` (${parts.join(", ")})` : "", sortKey };
+    }
+
+    const filtered = people.filter(
+      (p) =>
+        Number(p.id) !== Number(excludeId) &&
+        (!allowedIds || allowedIds.has(Number(p.id)))
+    );
+
+    const groups = new Map();
+    for (const p of filtered) {
+      const g = gen.get(Number(p.id)) ?? 0;
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push({ person: p, info: getDisambiguator(p) });
+    }
+
+    const genKeys = Array.from(groups.keys()).sort((a, b) => a - b);
+    let html = `<option value="">${escapeHtml(emptyLabel)}</option>`;
+    for (const g of genKeys) {
+      const entries = groups.get(g);
+      entries.sort(
+        (a, b) =>
+          a.info.sortKey.localeCompare(b.info.sortKey) ||
+          String(a.person.full_name || "").localeCompare(String(b.person.full_name || ""))
+      );
+      html += `<optgroup label="Generation ${g + 1}">`;
+      for (const { person: p, info } of entries) {
+        const sel = Number(selectedId) === Number(p.id) ? "selected" : "";
+        html += `<option value="${p.id}" ${sel}>${escapeHtml(prefix + p.full_name + info.text)}</option>`;
+      }
+      html += `</optgroup>`;
+    }
+    return html;
+  }
+
   function populateRelativeSelects(excludeId = null) {
     const relPerson = document.getElementById("f-rel-person");
     const secondParent = document.getElementById("f-second-parent");
-    const options = state.people
-      .filter((p) => p.id !== excludeId)
-      .map(
-        (p) =>
-          `<option value="${p.id}">${escapeHtml(p.full_name)}${p.birth_year ? ` (${escapeHtml(p.birth_year)})` : ""}</option>`
-      )
-      .join("");
-    relPerson.innerHTML = `<option value="">Select existing relative…</option>${options}`;
-    secondParent.innerHTML = `<option value="">None / Unknown</option>${options}`;
+    const scope = getActiveBranchScope();
+    const allowedIds = scope ? scope.allowedIds : null;
+    relPerson.innerHTML = buildGroupedPersonOptions({
+      emptyLabel: "Select existing relative…",
+      excludeId,
+      allowedIds,
+    });
+    secondParent.innerHTML = buildGroupedPersonOptions({
+      emptyLabel: "None / Unknown",
+      excludeId,
+      allowedIds,
+    });
   }
 
   function renderExistingConnections(personId, canUnlink) {
@@ -1358,6 +1619,43 @@
         ? Number(document.getElementById("f-second-parent").value)
         : null;
 
+      // Client-side branch scope check for scoped owners/contributors
+      const activeScope = getActiveBranchScope();
+      if (activeScope) {
+        if ((mode === "admin-edit" || mode === "suggest-edit") && targetId && !activeScope.allowedIds.has(Number(targetId))) {
+          showToast("Outside your assigned branch scope", true);
+          state.isSubmittingForm = false;
+          submitBtn.disabled = false;
+          submitBtn.textContent = prevLabel;
+          return;
+        }
+        if (mode === "admin-add" || mode === "suggest-add") {
+          const rid = payload.related_person_id;
+          const rtype = payload.relation_type;
+          if (!rid || !activeScope.allowedIds.has(Number(rid))) {
+            showToast("Please link this new member to a relative inside your assigned branch.", true);
+            state.isSubmittingForm = false;
+            submitBtn.disabled = false;
+            submitBtn.textContent = prevLabel;
+            return;
+          }
+          if (["child_of", "son_of", "daughter_of"].includes(rtype) && !activeScope.descendantsAndSelf.has(Number(rid))) {
+            showToast("You cannot add a child under an ancestor above your branch anchor (parallel branch).", true);
+            state.isSubmittingForm = false;
+            submitBtn.disabled = false;
+            submitBtn.textContent = prevLabel;
+            return;
+          }
+          if (["sibling_of", "brother_of", "sister_of"].includes(rtype) && (!activeScope.descendantsAndSelf.has(Number(rid)) || Number(rid) === activeScope.anchorId)) {
+            showToast("You cannot add a sibling in a parallel branch.", true);
+            state.isSubmittingForm = false;
+            submitBtn.disabled = false;
+            submitBtn.textContent = prevLabel;
+            return;
+          }
+        }
+      }
+
       try {
         if (mode === "admin-add") {
           const res = await window.FamilyAPI.createPerson(payload);
@@ -1431,6 +1729,7 @@
         people: state.people,
         relationships: state.relationships,
       }),
+      buildGroupedPersonOptions,
       openMemberForm,
       refreshAll,
     });

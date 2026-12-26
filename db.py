@@ -83,6 +83,7 @@ class FamilyDB:
                     label TEXT NOT NULL,
                     role TEXT NOT NULL CHECK(role IN ('viewer', 'contributor', 'owner', 'admin')),
                     is_active INTEGER DEFAULT 1,
+                    scope_person_id INTEGER DEFAULT NULL,
                     created_at TEXT NOT NULL,
                     last_used_at TEXT DEFAULT ''
                 );
@@ -106,6 +107,11 @@ class FamilyDB:
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(people)").fetchall()}
             if "marriage_date" not in cols:
                 conn.execute("ALTER TABLE people ADD COLUMN marriage_date TEXT DEFAULT ''")
+
+            # Ensure scope_person_id exists on older local SQLite DBs
+            tok_cols = {r["name"] for r in conn.execute("PRAGMA table_info(tokens)").fetchall()}
+            if "scope_person_id" not in tok_cols:
+                conn.execute("ALTER TABLE tokens ADD COLUMN scope_person_id INTEGER DEFAULT NULL")
 
             # Seed default settings
             defaults = {
@@ -296,8 +302,113 @@ class FamilyDB:
             return masked_first
         return " ".join([masked_first, *parts[1:]])
 
+    @staticmethod
+    def compute_branch_scope(
+        anchor_id: int, people: List[Dict[str, Any]], relationships: List[Dict[str, Any]]
+    ) -> Tuple[set, set]:
+        """Return (allowed_ids, descendants_and_self) for a branch anchored at anchor_id."""
+        id_num = int(anchor_id)
+        by_id = {int(p["id"]) for p in people}
+        if not id_num or id_num not in by_id:
+            return set(), set()
+
+        parents_of: Dict[int, List[int]] = {pid: [] for pid in by_id}
+        children_of: Dict[int, List[int]] = {pid: [] for pid in by_id}
+        spouses_of: Dict[int, List[int]] = {pid: [] for pid in by_id}
+
+        for r in relationships:
+            p1, p2 = int(r["person1_id"]), int(r["person2_id"])
+            if p1 not in by_id or p2 not in by_id:
+                continue
+            if r["type"] == "parent_child":
+                parents_of[p2].append(p1)
+                children_of[p1].append(p2)
+            elif r["type"] == "spouse":
+                spouses_of[p1].append(p2)
+                spouses_of[p2].append(p1)
+
+        # 1. Anchor + descendants below it + their direct spouses
+        descendants_and_self = {id_num}
+        down_q = [id_num]
+        while down_q:
+            cur = down_q.pop(0)
+            for cid in children_of[cur]:
+                if cid not in descendants_and_self:
+                    descendants_and_self.add(cid)
+                    down_q.append(cid)
+        for pid in list(descendants_and_self):
+            for sid in spouses_of[pid]:
+                descendants_and_self.add(sid)
+
+        # 2. Ancestors above anchor + their direct spouses (never walk down -> excludes parallel branches)
+        ancestors: set = set()
+        visited_up = {id_num}
+        up_q = [id_num]
+        while up_q:
+            cur = up_q.pop(0)
+            for pid in parents_of[cur]:
+                if pid not in visited_up:
+                    visited_up.add(pid)
+                    ancestors.add(pid)
+                    up_q.append(pid)
+        for pid in list(ancestors):
+            for sid in spouses_of[pid]:
+                ancestors.add(sid)
+
+        return descendants_and_self | ancestors, descendants_and_self
+
+    def assert_in_branch_scope(
+        self,
+        token: Dict[str, Any],
+        action_type: str,
+        target_person_id: Optional[int] = None,
+        data: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        if token.get("role") == "admin":
+            return
+        scope_id = token.get("scope_person_id")
+        if not scope_id:
+            return
+        scope_id = int(scope_id)
+        tree = self.get_tree_data()
+        allowed, desc = self.compute_branch_scope(
+            scope_id, tree["people"], tree["relationships"]
+        )
+
+        if action_type in ("edit_person", "delete_person"):
+            if not target_person_id or int(target_person_id) not in allowed:
+                raise PermissionError("Outside your assigned branch scope")
+            return
+
+        if action_type == "delete_relationship":
+            with self.connect() as conn:
+                rel = conn.execute(
+                    "SELECT person1_id, person2_id FROM relationships WHERE id = ?",
+                    (target_person_id,),
+                ).fetchone()
+            if rel and (int(rel["person1_id"]) not in allowed or int(rel["person2_id"]) not in allowed):
+                raise PermissionError("Outside your assigned branch scope")
+            return
+
+        if action_type == "add_person":
+            payload = data or {}
+            rel_type = str(payload.get("relation_type", "")).strip()
+            rel_id = payload.get("related_person_id")
+            try:
+                rel_id_num = int(rel_id) if rel_id not in (None, "") else 0
+            except (TypeError, ValueError):
+                rel_id_num = 0
+            if not rel_id_num or rel_id_num not in allowed:
+                raise PermissionError("Must link new member to a relative inside your assigned branch")
+            if rel_type in ("child_of", "son_of", "daughter_of") and rel_id_num not in desc:
+                raise PermissionError("Cannot add a child under an ancestor above your branch anchor (parallel branch)")
+            if rel_type in ("sibling_of", "brother_of", "sister_of") and (rel_id_num not in desc or rel_id_num == scope_id):
+                raise PermissionError("Cannot add a sibling in a parallel branch")
+
     @classmethod
-    def redact_public_tree(cls, tree_data: Dict[str, Any]) -> Dict[str, Any]:
+    def redact_public_tree(
+        cls, tree_data: Dict[str, Any], allowed_ids: Optional[set] = None
+    ) -> Dict[str, Any]:
         people = tree_data.get("people") or []
         relationships = tree_data.get("relationships") or []
         if not people:
@@ -330,6 +441,9 @@ class FamilyDB:
         max_gen = max(gen.values()) if gen else 0
         redacted_people = []
         for p in people:
+            if allowed_ids is not None and int(p["id"]) in allowed_ids:
+                redacted_people.append(dict(p))
+                continue
             g = gen.get(p["id"], 0)
             copy = dict(p)
             if g >= max_gen - 3:
@@ -373,7 +487,11 @@ class FamilyDB:
             return [dict(r) for r in rows]
 
     def create_token(
-        self, label: str, role: str = "contributor", custom_code: str = ""
+        self,
+        label: str,
+        role: str = "contributor",
+        custom_code: str = "",
+        scope_person_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         label = label.strip()
         if not label:
@@ -381,6 +499,7 @@ class FamilyDB:
         if role not in ("viewer", "contributor", "owner", "admin"):
             raise ValueError("Role must be 'viewer', 'contributor', 'owner', or 'admin'")
 
+        clean_scope = int(scope_person_id) if (role != "admin" and scope_person_id) else None
         code = custom_code.strip().upper() if custom_code and custom_code.strip() else ""
         now = utc_now()
         with self.connect() as conn:
@@ -394,8 +513,8 @@ class FamilyDB:
                         code = candidate
                         break
             cur = conn.execute(
-                "INSERT INTO tokens (token_code, label, role, is_active, created_at) VALUES (?, ?, ?, 1, ?)",
-                (code, label, role, now),
+                "INSERT INTO tokens (token_code, label, role, is_active, scope_person_id, created_at) VALUES (?, ?, ?, 1, ?, ?)",
+                (code, label, role, clean_scope, now),
             )
             row = conn.execute(
                 "SELECT * FROM tokens WHERE id = ?", (cur.lastrowid,)
@@ -408,6 +527,7 @@ class FamilyDB:
         is_active: Optional[bool] = None,
         label: Optional[str] = None,
         role: Optional[str] = None,
+        scope_person_id: Any = ...,
     ) -> Optional[Dict[str, Any]]:
         if role is not None and role not in ("viewer", "contributor", "owner", "admin"):
             raise ValueError("Role must be 'viewer', 'contributor', 'owner', or 'admin'")
@@ -418,9 +538,15 @@ class FamilyDB:
             new_active = row["is_active"] if is_active is None else (1 if is_active else 0)
             new_label = row["label"] if label is None else label.strip() or row["label"]
             new_role = row["role"] if role is None else role
+            if scope_person_id is ...:
+                new_scope = row["scope_person_id"]
+            else:
+                new_scope = int(scope_person_id) if scope_person_id else None
+            if new_role == "admin":
+                new_scope = None
             conn.execute(
-                "UPDATE tokens SET is_active = ?, label = ?, role = ? WHERE id = ?",
-                (new_active, new_label, new_role, token_id),
+                "UPDATE tokens SET is_active = ?, label = ?, role = ?, scope_person_id = ? WHERE id = ?",
+                (new_active, new_label, new_role, new_scope, token_id),
             )
             updated = conn.execute("SELECT * FROM tokens WHERE id = ?", (token_id,)).fetchone()
             return dict(updated)

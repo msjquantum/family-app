@@ -40,10 +40,13 @@ window.FamilyAdmin = (() => {
       const label = document.getElementById("t-label").value.trim();
       const customCode = document.getElementById("t-custom-code").value.trim();
       const role = document.getElementById("t-role").value;
+      const scopeVal = document.getElementById("t-scope-person").value;
+      const scope_person_id = role !== "admin" && scopeVal ? Number(scopeVal) : null;
       try {
-        await window.FamilyAPI.createToken({ label, role, token_code: customCode });
+        await window.FamilyAPI.createToken({ label, role, token_code: customCode, scope_person_id });
         document.getElementById("t-label").value = "";
         document.getElementById("t-custom-code").value = "";
+        document.getElementById("t-scope-person").value = "";
         ctx.showToast("Access token created!");
         await loadTokens();
       } catch (err) {
@@ -300,8 +303,61 @@ window.FamilyAdmin = (() => {
     }
   }
 
+  function getSortedPeopleOptions(selectedId = null) {
+    if (ctx.buildGroupedPersonOptions) {
+      return ctx.buildGroupedPersonOptions({
+        emptyLabel: "Entire Tree (all branches)",
+        selectedId,
+        prefix: "Branch: ",
+      });
+    }
+    const people = (ctx.getTreeSnapshot().people || []).slice().sort((a, b) =>
+      String(a.full_name || "").localeCompare(String(b.full_name || ""))
+    );
+    return (
+      `<option value="">Entire Tree (all branches)</option>` +
+      people
+        .map(
+          (p) =>
+            `<option value="${p.id}" ${Number(selectedId) === Number(p.id) ? "selected" : ""}>Branch: ${escapeHtml(p.full_name)}${p.birth_year ? ` (${escapeHtml(p.birth_year)})` : ""}</option>`
+        )
+        .join("")
+    );
+  }
+
+  async function openCreateTokenForPerson(personId, personName) {
+    document.querySelectorAll(".subtab").forEach((b) => {
+      b.classList.toggle("active", b.dataset.adminTab === "tokens");
+    });
+    document.querySelectorAll(".admin-section").forEach((sec) => {
+      sec.classList.toggle("active", sec.id === "admin-tab-tokens");
+    });
+    await loadTokens();
+    const roleEl = document.getElementById("t-role");
+    const scopeEl = document.getElementById("t-scope-person");
+    const labelEl = document.getElementById("t-label");
+    if (roleEl) roleEl.value = "owner";
+    if (scopeEl) scopeEl.value = String(personId);
+    if (labelEl) {
+      labelEl.value = personName ? `${personName} Branch Owner` : "";
+      labelEl.focus();
+    }
+    const formEl = document.getElementById("create-token-form");
+    if (formEl && formEl.scrollIntoView) {
+      formEl.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }
+
+  function populateTokenScopeSelect() {
+    const sel = document.getElementById("t-scope-person");
+    if (!sel) return;
+    const prev = sel.value;
+    sel.innerHTML = getSortedPeopleOptions(prev ? Number(prev) : null);
+  }
+
   async function loadTokens() {
     const container = document.getElementById("admin-tokens-list");
+    populateTokenScopeSelect();
     try {
       const res = await window.FamilyAPI.listTokens();
       const tokens = res.tokens || [];
@@ -317,12 +373,22 @@ window.FamilyAdmin = (() => {
           const statusClass = t.is_active ? "status-approved" : "status-rejected";
           const basePath = `${window.location.origin}${window.location.pathname}`;
           const magicUrl = `${basePath}?token=${encodeURIComponent(t.token_code)}`;
+          const scopePerson = t.scope_person_id ? ctx.getPersonById(Number(t.scope_person_id)) : null;
+          const scopeBadge =
+            t.role !== "admin" && t.scope_person_id
+              ? `<span class="branch-scope-pill">Branch: ${escapeHtml(scopePerson ? scopePerson.full_name : `#${t.scope_person_id}`)}</span>`
+              : "";
+          const scopeSelect =
+            t.role !== "admin"
+              ? `<select class="token-scope-select" data-id="${t.id}" aria-label="Branch scope for ${escapeHtml(t.label)}">${getSortedPeopleOptions(t.scope_person_id)}</select>`
+              : "";
           return `
             <div class="token-card">
               <div>
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                   <strong>${escapeHtml(t.label)}</strong>
                   <span class="role-badge ${t.role}">${roleDisplay[t.role] || t.role}</span>
+                  ${scopeBadge}
                   <span class="status-pill ${statusClass}">${activeLabel}</span>
                 </div>
                 <div style="margin-top:6px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
@@ -337,6 +403,7 @@ window.FamilyAdmin = (() => {
                   <option value="owner" ${t.role === "owner" ? "selected" : ""}>Full Owner (direct edit)</option>
                   <option value="admin" ${t.role === "admin" ? "selected" : ""}>Admin</option>
                 </select>
+                ${scopeSelect}
                 <button class="btn btn-outline btn-sm copy-link-btn" data-url="${escapeHtml(magicUrl)}">Copy Invite Link</button>
                 <button class="btn btn-ghost btn-sm toggle-token-btn" data-id="${t.id}" data-active="${t.is_active ? "1" : "0"}">
                   ${t.is_active ? "Revoke" : "Re-enable"}
@@ -354,6 +421,21 @@ window.FamilyAdmin = (() => {
           try {
             await window.FamilyAPI.updateToken(id, { role: newRole });
             ctx.showToast(`Role updated to ${roleDisplay[newRole] || newRole}`);
+            await loadTokens();
+          } catch (err) {
+            ctx.showToast(err.message, true);
+            await loadTokens();
+          }
+        });
+      });
+
+      container.querySelectorAll(".token-scope-select").forEach((sel) => {
+        sel.addEventListener("change", async () => {
+          const id = Number(sel.dataset.id);
+          const newScope = sel.value ? Number(sel.value) : null;
+          try {
+            await window.FamilyAPI.updateToken(id, { scope_person_id: newScope });
+            ctx.showToast(newScope ? "Branch scope updated!" : "Token set to Entire Tree");
             await loadTokens();
           } catch (err) {
             ctx.showToast(err.message, true);
@@ -411,5 +493,7 @@ window.FamilyAdmin = (() => {
     loadQueue,
     loadTokens,
     loadStats,
+    populateTokenScopeSelect,
+    openCreateTokenForPerson,
   };
 })();

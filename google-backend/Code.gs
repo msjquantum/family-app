@@ -38,7 +38,7 @@ const SCHEMAS = {
     "created_at", "updated_at"
   ],
   relationships: ["id", "type", "person1_id", "person2_id"],
-  tokens: ["id", "token_code", "label", "role", "is_active", "created_at", "last_used_at"],
+  tokens: ["id", "token_code", "label", "role", "is_active", "created_at", "last_used_at", "scope_person_id"],
   submissions: [
     "id", "token_id", "submitter_label", "action", "target_person_id",
     "payload_json", "status", "admin_note", "created_at", "reviewed_at"
@@ -71,7 +71,124 @@ function maskFirstName_(name) {
   return [maskedFirst].concat(parts.slice(1)).join(" ");
 }
 
-function redactPublicTree_(treeData) {
+function computeBranchScope_(anchorId, people, relationships) {
+  const idNum = Number(anchorId);
+  const byId = {};
+  const parentsOf = {};
+  const childrenOf = {};
+  const spousesOf = {};
+  people.forEach(function (p) {
+    const pid = Number(p.id);
+    byId[pid] = true;
+    parentsOf[pid] = [];
+    childrenOf[pid] = [];
+    spousesOf[pid] = [];
+  });
+  if (!idNum || !byId[idNum]) {
+    return { anchorId: idNum, allowedIds: {}, descendantsAndSelf: {} };
+  }
+  relationships.forEach(function (r) {
+    const p1 = Number(r.person1_id);
+    const p2 = Number(r.person2_id);
+    if (!byId[p1] || !byId[p2]) return;
+    if (r.type === "parent_child") {
+      parentsOf[p2].push(p1);
+      childrenOf[p1].push(p2);
+    } else if (r.type === "spouse") {
+      spousesOf[p1].push(p2);
+      spousesOf[p2].push(p1);
+    }
+  });
+
+  // 1. Anchor + descendants below it
+  const descendantsAndSelf = {};
+  descendantsAndSelf[idNum] = true;
+  const downQ = [idNum];
+  while (downQ.length) {
+    const cur = downQ.shift();
+    (childrenOf[cur] || []).forEach(function (cid) {
+      if (!descendantsAndSelf[cid]) {
+        descendantsAndSelf[cid] = true;
+        downQ.push(cid);
+      }
+    });
+  }
+  Object.keys(descendantsAndSelf).forEach(function (k) {
+    (spousesOf[Number(k)] || []).forEach(function (sid) {
+      descendantsAndSelf[sid] = true;
+    });
+  });
+
+  // 2. Ancestors above anchor (never walk down -> excludes parallel branches)
+  const ancestors = {};
+  const visitedUp = {};
+  visitedUp[idNum] = true;
+  const upQ = [idNum];
+  while (upQ.length) {
+    const cur = upQ.shift();
+    (parentsOf[cur] || []).forEach(function (pid) {
+      if (!visitedUp[pid]) {
+        visitedUp[pid] = true;
+        ancestors[pid] = true;
+        upQ.push(pid);
+      }
+    });
+  }
+  Object.keys(ancestors).forEach(function (k) {
+    (spousesOf[Number(k)] || []).forEach(function (sid) {
+      ancestors[sid] = true;
+    });
+  });
+
+  const allowedIds = {};
+  Object.keys(descendantsAndSelf).forEach(function (k) { allowedIds[k] = true; });
+  Object.keys(ancestors).forEach(function (k) { allowedIds[k] = true; });
+  return { anchorId: idNum, allowedIds: allowedIds, descendantsAndSelf: descendantsAndSelf };
+}
+
+function assertInBranchScope_(tok, actionType, targetPersonId, data) {
+  if (!tok || tok.role === "admin") return;
+  const scopeId = tok.scope_person_id ? Number(tok.scope_person_id) : null;
+  if (!scopeId) return;
+
+  const full = getTreeData_();
+  const scope = computeBranchScope_(scopeId, full.people, full.relationships);
+  const allowed = scope.allowedIds;
+  const desc = scope.descendantsAndSelf;
+
+  if (actionType === "edit_person" || actionType === "delete_person") {
+    const tid = Number(targetPersonId);
+    if (!tid || !allowed[tid]) {
+      throw new Error("Outside your assigned branch scope");
+    }
+    return;
+  }
+
+  if (actionType === "delete_relationship") {
+    const rels = readTable_("relationships");
+    const rel = rels.find(function (r) { return Number(r.id) === Number(targetPersonId); });
+    if (rel && (!allowed[Number(rel.person1_id)] || !allowed[Number(rel.person2_id)])) {
+      throw new Error("Outside your assigned branch scope");
+    }
+    return;
+  }
+
+  if (actionType === "add_person") {
+    const relType = String((data && data.relation_type) || "").trim();
+    const relId = Number(data && data.related_person_id);
+    if (!relId || !allowed[relId]) {
+      throw new Error("Must link new member to a relative inside your assigned branch");
+    }
+    if (["child_of", "son_of", "daughter_of"].indexOf(relType) !== -1 && !desc[relId]) {
+      throw new Error("Cannot add a child under an ancestor above your branch anchor (parallel branch)");
+    }
+    if (["sibling_of", "brother_of", "sister_of"].indexOf(relType) !== -1 && (!desc[relId] || relId === scopeId)) {
+      throw new Error("Cannot add a sibling in a parallel branch");
+    }
+  }
+}
+
+function redactPublicTree_(treeData, allowedIdsMap) {
   const people = (treeData && treeData.people) || [];
   const relationships = (treeData && treeData.relationships) || [];
   if (!people.length) return treeData;
@@ -108,6 +225,9 @@ function redactPublicTree_(treeData) {
   });
 
   const redactedPeople = people.map(function (p) {
+    if (allowedIdsMap && allowedIdsMap[p.id]) {
+      return Object.assign({}, p);
+    }
     const g = gen[p.id] || 0;
     const copy = Object.assign({}, p);
     if (g >= maxGen - 3) {
@@ -140,14 +260,27 @@ function getTreeJsonForAuth_(isAuthed) {
   return json;
 }
 
+function getTreeJsonForSession_(sess) {
+  if (!sess || !sess.authenticated) {
+    return getTreeJsonForAuth_(false);
+  }
+  const fullJson = getTreeJsonForAuth_(true);
+  if (sess.role === "admin" || !sess.scope_person_id) {
+    return fullJson;
+  }
+  const full = JSON.parse(fullJson);
+  const scope = computeBranchScope_(sess.scope_person_id, full.people, full.relationships);
+  return JSON.stringify(redactPublicTree_(full, scope.allowedIds));
+}
+
 function doGet(e) {
   try {
     const params = (e && e.parameter) || {};
     const action = params.action || "get_tree";
     if (action === "get_tree") {
       const token = String(params.token || "").trim();
-      const isAuthed = Boolean(token && verifyToken_(token, false).authenticated);
-      const json = getTreeJsonForAuth_(isAuthed);
+      const sess = token ? verifyToken_(token, false) : { authenticated: false };
+      const json = getTreeJsonForSession_(sess);
       return ContentService.createTextOutput(json).setMimeType(ContentService.MimeType.JSON);
     }
     return jsonOut_({ ok: true, message: "Family Archive Google Backend is running" });
@@ -166,8 +299,8 @@ function doPost(e) {
 
     // Read-only actions don't need write lock
     if (action === "get_tree") {
-      const isAuthed = Boolean(token && verifyToken_(token, false).authenticated);
-      const json = getTreeJsonForAuth_(isAuthed);
+      const sess = token ? verifyToken_(token, false) : { authenticated: false };
+      const json = getTreeJsonForSession_(sess);
       return ContentService.createTextOutput(json).setMimeType(ContentService.MimeType.JSON);
     }
     if (action === "get_session") return jsonOut_(verifyToken_(token, false));
@@ -218,10 +351,10 @@ function doPost(e) {
           result = adminDeleteRelationship_(token, Number(body.rel_id));
           break;
         case "admin_create_token":
-          result = adminCreateToken_(token, body.label || "", body.role || "contributor", body.custom_code || "");
+          result = adminCreateToken_(token, body.label || "", body.role || "contributor", body.custom_code || "", body.scope_person_id);
           break;
         case "admin_update_token":
-          result = adminUpdateToken_(token, Number(body.token_id), body.is_active, body.label, body.role);
+          result = adminUpdateToken_(token, Number(body.token_id), body.is_active, body.label, body.role, body.has_scope_update ? body.scope_person_id : undefined);
           break;
         case "admin_update_settings":
           result = adminUpdateSettings_(token, body.site_title || "", body.site_subtitle || "");
@@ -287,7 +420,16 @@ function ensureSheets_(ss) {
       sh.appendRow(SCHEMAS[name]);
     } else if (sh.getLastRow() === 0) {
       sh.appendRow(SCHEMAS[name]);
+    } else {
+      const existingHeaders = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
+      SCHEMAS[name].forEach(function (col) {
+        if (existingHeaders.indexOf(col) === -1) {
+          existingHeaders.push(col);
+          sh.getRange(1, existingHeaders.length).setValue(col);
+        }
+      });
     }
+  });
   });
   // Remove default empty "Sheet1" if present
   const defaultSheet = ss.getSheetByName("Sheet1");
@@ -416,6 +558,7 @@ function verifyToken_(tokenCode, touch) {
     role: tok.role,
     label: tok.label,
     token_id: Number(tok.id),
+    scope_person_id: tok.scope_person_id ? Number(tok.scope_person_id) : null,
   };
 }
 
@@ -578,17 +721,20 @@ function updatePersonRecord_(personId, data) {
 }
 
 function adminCreatePerson_(token, data) {
-  checkRole_(token, "owner");
+  const tok = checkRole_(token, "owner");
+  assertInBranchScope_(tok, "add_person", null, data);
   return { person: insertPersonRecord_(data) };
 }
 
 function adminUpdatePerson_(token, personId, data) {
-  checkRole_(token, "owner");
+  const tok = checkRole_(token, "owner");
+  assertInBranchScope_(tok, "edit_person", personId, data);
   return { person: updatePersonRecord_(personId, data) };
 }
 
 function adminDeletePerson_(token, personId) {
-  checkRole_(token, "owner");
+  const tok = checkRole_(token, "owner");
+  assertInBranchScope_(tok, "delete_person", personId, null);
   const ss = getDb_();
   const people = readTable_("people");
   const target = people.find(function (p) { return Number(p.id) === Number(personId); });
@@ -607,7 +753,8 @@ function adminDeletePerson_(token, personId) {
 }
 
 function adminDeleteRelationship_(token, relId) {
-  checkRole_(token, "owner");
+  const tok = checkRole_(token, "owner");
+  assertInBranchScope_(tok, "delete_relationship", relId, null);
   const rels = readTable_("relationships");
   const target = rels.find(function (r) { return Number(r.id) === Number(relId); });
   if (target) {
@@ -681,6 +828,7 @@ function createSubmission_(token, subAction, payload, targetPersonId) {
   if (subAction !== "add_person" && subAction !== "edit_person") {
     throw new Error("Invalid action");
   }
+  assertInBranchScope_(tok, subAction, targetPersonId, payload);
   const subs = readTable_("submissions");
   const rec = {
     id: nextId_(subs),
@@ -746,6 +894,7 @@ function normalizeToken_(t) {
     is_active: t.is_active === true || String(t.is_active).toLowerCase() === "true" || Number(t.is_active) === 1,
     created_at: String(t.created_at || ""),
     last_used_at: String(t.last_used_at || ""),
+    scope_person_id: t.scope_person_id ? Number(t.scope_person_id) : null,
   };
 }
 
@@ -758,8 +907,9 @@ function adminListTokens_(token) {
   return { tokens: tokens };
 }
 
-function adminCreateToken_(token, label, role, customCode) {
+function adminCreateToken_(token, label, role, customCode, scopePersonId) {
   checkRole_(token, "admin");
+  ensureSheets_(getDb_());
   label = String(label || "").trim();
   if (!label) throw new Error("Token label is required");
   if (["viewer", "contributor", "owner", "admin"].indexOf(role) === -1) throw new Error("Invalid role");
@@ -773,6 +923,7 @@ function adminCreateToken_(token, label, role, customCode) {
   if (tokens.some(function (t) { return String(t.token_code).toUpperCase() === code; })) {
     throw new Error("Token code already exists");
   }
+  const cleanScope = role !== "admin" && scopePersonId ? Number(scopePersonId) : "";
   const rec = {
     id: nextId_(tokens),
     token_code: code,
@@ -781,13 +932,15 @@ function adminCreateToken_(token, label, role, customCode) {
     is_active: true,
     created_at: nowIso_(),
     last_used_at: "",
+    scope_person_id: cleanScope,
   };
   appendRowObj_("tokens", rec);
   return { token: normalizeToken_(rec) };
 }
 
-function adminUpdateToken_(token, tokenId, isActive, label, role) {
+function adminUpdateToken_(token, tokenId, isActive, label, role, scopePersonId) {
   checkRole_(token, "admin");
+  ensureSheets_(getDb_());
   const tokens = readTable_("tokens");
   const row = tokens.find(function (t) { return Number(t.id) === Number(tokenId); });
   if (!row) throw new Error("Token not found");
@@ -796,6 +949,12 @@ function adminUpdateToken_(token, tokenId, isActive, label, role) {
   if (typeof isActive === "boolean") row.is_active = isActive;
   if (label && String(label).trim()) row.label = String(label).trim();
   if (role) row.role = role;
+  if (scopePersonId !== undefined) {
+    row.scope_person_id = row.role !== "admin" && scopePersonId ? Number(scopePersonId) : "";
+  }
+  if (row.role === "admin") {
+    row.scope_person_id = "";
+  }
   updateRowObj_("tokens", row._row, row);
   return { token: normalizeToken_(row) };
 }
